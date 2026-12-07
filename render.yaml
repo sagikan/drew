@@ -1,0 +1,23 @@
+# Python version comes from .python-version at the repo root
+services:
+  - type: web
+    name: drew-api
+    runtime: python
+    rootDir: backend
+    plan: free
+    region: frankfurt
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn drew.main:create_app --factory --host 0.0.0.0 --port $PORT --no-proxy-headers
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: FRONTEND_ORIGIN
+        value: https://sagikan.github.io
+      - key: TRUST_PROXY
+        value: "1"
+      - key: DREW_MODEL
+        value: placeholder
+      - key: DATABASE_URL
+        sync: false
