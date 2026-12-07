@@ -5,7 +5,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 # Names that hold a limit (constants, settings fields and keyword arguments), whatever their case
-LIMIT_NAME = re.compile(r"max|min|limit|length|size|bytes|timeout|keys|count|height|spacing|speed", re.IGNORECASE)
+LIMIT_NAME = re.compile(
+    r"max|min|limit|length|size|bytes|timeout|keys|count|height|spacing|speed|concurrency|retry", re.IGNORECASE
+)
 JS_CONSTANT = re.compile(r"^(?:export )?const ([A-Z][A-Z0-9_]*) = ([^;]+);")
 JS_MAX_LENGTH = re.compile(r"maxLength=\{(\w+)\}")
 JS_SKIPPED_DIRS = {"__tests__", "node_modules", "dist"}
@@ -32,7 +34,12 @@ class Limit:
         """Formats the limit as one line of the report"""
         target = f" ({self.refers_to})" if self.refers_to else ""
 
-        return f"  {self.file}:{self.line} {self.name}{target} = {self.value:g}"
+        return f"  {self.file}:{self.line} {self.name}{target} = {number(self.value)}"
+
+
+def number(value: float) -> str:
+    """Writes a value in full: whole numbers without a decimal point, never in scientific notation"""
+    return str(int(value)) if float(value).is_integer() else str(value)
 
 
 def evaluate(node: ast.expr, known: dict[str, float]) -> float | None:
@@ -170,11 +177,12 @@ def compare(server: list[Limit], page: list[Limit]) -> list[str]:
         if limit.name == "maxLength" and match is None:
             problems.append(f"  {limit.file}:{limit.line} maxLength has no server limit called {key or 'the same'}")
         elif limit.name == "maxLength" and limit.value > match.value:
-            problems.append(
-                f"  {limit.file}:{limit.line} maxLength {limit.value:g} is above the server's {match.value:g}"
-            )
+            where = f"{limit.file}:{limit.line}"
+            problems.append(f"  {where} maxLength {number(limit.value)} is above the server's {number(match.value)}")
         elif limit.name != "maxLength" and match and match.value != limit.value:
-            problems.append(f"  {limit.name} is {limit.value:g} on the page and {match.value:g} on the server")
+            problems.append(
+                f"  {limit.name} is {number(limit.value)} on the page and {number(match.value)} on the server"
+            )
 
     return problems
 

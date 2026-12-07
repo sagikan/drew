@@ -37,9 +37,9 @@ class Tool:
 
 TOOLS = {
     "run_tests": Tool(
-        "Run the unit tests of the backend (default) or the frontend, never the database tests, and return a short "
-        "summary: the pass count and only the failing tests with trimmed messages. Use this instead of running pytest "
-        "or npm test and reading their output.",
+        "Run the unit tests of the backend (default), the frontend or the training code (on the CPU), never the "
+        "database tests, and return a short summary: the pass count and only the failing tests with trimmed messages. "
+        "Use this instead of running pytest or npm test and reading their output.",
         {
             "project": {
                 "type": "string",

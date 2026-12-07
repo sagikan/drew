@@ -19,7 +19,7 @@ class TestArgumentProblem:
             ({"project": "frontend", "filter": "grid"}, None),
             ({"other": "x"}, "Unknown argument 'other'."),
             ({"filter": 7}, "filter must be text."),
-            ({"project": "docs"}, "project must be one of: backend, frontend."),
+            ({"project": "docs"}, "project must be one of: backend, frontend, training."),
             ({"filter": "x" * 201}, "filter is longer than 200 characters."),
         ],
     )
@@ -51,7 +51,7 @@ class TestHandle:
         tools = handle(request("tools/list"))["result"]["tools"]
 
         assert [tool["name"] for tool in tools] == ["run_tests", "list_routes", "route_coverage", "check_limits"]
-        assert tools[0]["inputSchema"]["properties"]["project"]["enum"] == ["backend", "frontend"]
+        assert tools[0]["inputSchema"]["properties"]["project"]["enum"] == ["backend", "frontend", "training"]
 
     @pytest.mark.parametrize(
         "message, code",

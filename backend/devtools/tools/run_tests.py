@@ -11,7 +11,8 @@ MAX_MESSAGE_LENGTH = 600
 TIMEOUT_SECONDS = 180
 PATH_PART_PATTERN = re.compile(r"^[\w./-]+$")
 ANSI_PATTERN = re.compile(r"\x1b\[[0-9;]*m")
-PROJECTS = ("backend", "frontend")
+PROJECTS = ("backend", "frontend", "training")
+PYTEST_PROJECTS = ("backend", "training")
 
 
 def shorten(message: str | None) -> str:
@@ -70,19 +71,20 @@ def summarize_vitest(report: dict, root: Path) -> str:
     return summary(report["numPassedTests"], report["numTotalTests"], failures)
 
 
-def backend_test_files(backend: Path, path_part: str) -> list[str]:
-    """Lists the backend test files whose path contains the given text"""
-    files = sorted(path.relative_to(backend).as_posix() for path in (backend / "tests").rglob("test_*.py"))
+def python_test_files(folder: Path, path_part: str) -> list[str]:
+    """Lists a Python project's test files whose path contains the given text"""
+    files = sorted(path.relative_to(folder).as_posix() for path in (folder / "tests").rglob("test_*.py"))
 
     return [file for file in files if path_part in file]
 
 
 def build_command(folder: Path, project: str, path_part: str, report: Path) -> list[str]:
     """Builds the command that runs a project's unit tests and writes a report"""
-    if project == "backend":
-        files = backend_test_files(folder, path_part) if path_part else []
+    if project in PYTEST_PROJECTS:
+        files = python_test_files(folder, path_part) if path_part else []
+        markers = ["-m", "not db"] if project == "backend" else []
 
-        return [".venv/bin/pytest", "-m", "not db", "-q", "-p", "no:cacheprovider", f"--junitxml={report}", *files]
+        return [".venv/bin/pytest", *markers, "-q", "-p", "no:cacheprovider", f"--junitxml={report}", *files]
 
     return [
         "node_modules/.bin/vitest",
@@ -103,8 +105,8 @@ def run_tests(root: Path, project: str = "backend", path_part: str = "") -> str:
 
     folder = root / project
 
-    if project == "backend" and path_part and not backend_test_files(folder, path_part):
-        return f'No backend test file matches "{path_part}".'
+    if project in PYTEST_PROJECTS and path_part and not python_test_files(folder, path_part):
+        return f'No {project} test file matches "{path_part}".'
 
     with tempfile.TemporaryDirectory() as tmp:
         report = Path(tmp) / "report"
@@ -128,7 +130,7 @@ def run_tests(root: Path, project: str = "backend", path_part: str = "") -> str:
         if not report.is_file():
             return f"Could not read the test report.\n{shorten(finished.stderr or finished.stdout)}"
 
-        if project == "backend":
+        if project in PYTEST_PROJECTS:
             return summarize_pytest(report.read_text())
 
         return summarize_vitest(json.loads(report.read_text()), folder)

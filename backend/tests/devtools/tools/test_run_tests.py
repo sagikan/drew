@@ -4,8 +4,8 @@ import pytest
 
 from devtools.tools.run_tests import (
     MAX_FAILURES,
-    backend_test_files,
     build_command,
+    python_test_files,
     run_tests,
     shorten,
     summarize_pytest,
@@ -79,9 +79,9 @@ class TestSummarizeVitest:
         assert "FAIL src/App.test.jsx (suite did not run)\n  bad import" in text
 
 
-class TestBackendTestFiles:
+class TestPythonTestFiles:
     def test_lists_the_files_whose_path_contains_the_text(self):
-        files = backend_test_files(BACKEND, "ratelimit")
+        files = python_test_files(BACKEND, "ratelimit")
 
         assert files == ["tests/test_ratelimit.py"]
 
@@ -91,6 +91,15 @@ class TestBuildCommand:
         command = build_command(BACKEND, "backend", "", Path("/tmp/report"))
 
         assert command[1:3] == ["-m", "not db"]
+
+    def test_runs_pytest_for_the_training_code(self, tmp_path):
+        (tmp_path / "tests").mkdir()
+        (tmp_path / "tests" / "test_tokens.py").write_text("")
+        command = build_command(tmp_path, "training", "tokens", Path("/tmp/report"))
+
+        assert command[0] == ".venv/bin/pytest"
+        assert "not db" not in command
+        assert command[-1] == "tests/test_tokens.py"
 
     def test_passes_the_filter_to_vitest(self):
         command = build_command(BACKEND.parent / "frontend", "frontend", "grid", Path("/tmp/report"))
@@ -106,6 +115,7 @@ class TestRunTests:
             ("backend", "-m db", "Invalid filter"),
             ("backend", "--co", "Invalid filter"),
             ("backend", "nothing_like_it", "No backend test file matches"),
+            ("training", "nothing_like_it", "No training test file matches"),
         ],
     )
     def test_refuses_a_bad_request_without_running_anything(self, project, path_part, message):

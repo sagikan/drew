@@ -9,6 +9,7 @@ from devtools.tools.check_limits import (
     evaluate,
     evaluate_javascript,
     javascript_sources,
+    number,
     scan_javascript,
     scan_python,
     unrecorded,
@@ -22,6 +23,7 @@ NAME = "drew"
 
 class Settings:
     draw_limit_per_minute: int = 20
+    draw_concurrency: int = 2
     trust_proxy: int = 0
 
 
@@ -42,6 +44,12 @@ class TestLimit:
         )
 
 
+class TestNumber:
+    @pytest.mark.parametrize("value, expected", [(256 * 1024 * 1024, "268435456"), (500.0, "500"), (0.5, "0.5")])
+    def test_writes_the_value_in_full(self, value, expected):
+        assert number(value) == expected
+
+
 class TestEvaluate:
     @pytest.mark.parametrize(
         "code, expected", [("8 * 1024", 8192), ("LIMIT - 50", 450), ("-2", -2), ("x.y", None), ("True", None)]
@@ -58,6 +66,7 @@ class TestScanPython:
             ("MAX_LENGTH", 500, ""),
             ("MAX_BODY_BYTES", 8192, ""),
             ("Settings.draw_limit_per_minute", 20, ""),
+            ("Settings.draw_concurrency", 2, ""),
             ("max_length", 500, "MAX_LENGTH"),
             ("connect_timeout", 10, ""),
         ]
