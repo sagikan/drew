@@ -29,6 +29,32 @@ jobs:
       - run: npm test
         working-directory: frontend
 
+  test-training:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: training/.python-version
+          cache: pip
+          cache-dependency-path: training/requirements*.txt
+
+      # PyTorch for the CPU: CI has no GPU, so the tests use tiny data
+      - run: pip install -r requirements.txt -r requirements-cpu.txt
+        working-directory: training
+
+      - run: ruff check .
+        working-directory: training
+
+      - run: ruff format --check .
+        working-directory: training
+
+      - run: pytest || [ $? -eq 5 ]
+        working-directory: training
+
   test-backend:
     runs-on: ubuntu-latest
     services:

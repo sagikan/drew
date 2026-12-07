@@ -22,6 +22,20 @@ updates:
         patterns: ["*"]
     open-pull-requests-limit: 5
 
+  - package-ecosystem: pip
+    directory: "/training"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    # PyTorch is pinned in two files from two indexes (AMD's and PyTorch's CPU one), so it's bumped by hand
+    ignore:
+      - dependency-name: torch
+    groups:
+      training:
+        patterns: ["*"]
+    open-pull-requests-limit: 5
+
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

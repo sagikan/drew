@@ -42,7 +42,18 @@ coverage/
 *.sql.gz.gpg
 backups/
 
+# Training data and runs
+*.ndjson
+*.npy
+*.npz
+*.memmap
+*.ckpt
+glove*.txt
+runs/
+checkpoints/
+
 # Model weights
+weights/
 *.pt
 *.pth
 *.onnx
