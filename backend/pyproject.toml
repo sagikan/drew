@@ -7,7 +7,7 @@ markers = ["db: needs the throwaway PostgreSQL that CI provides; never run on th
 
 [tool.ruff]
 line-length = 120
-target-version = "py312"
+target-version = "py314"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "ASYNC"]

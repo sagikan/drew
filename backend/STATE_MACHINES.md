@@ -41,6 +41,7 @@ DOOR = create_machine(
 | Table | File | Stored in |
 |---|---|---|
 | [`QUOTA`](#rate-limit-quota) | [`drew/ratelimit.py`](drew/ratelimit.py) | Memory: each caller's hits in `RateLimiter.hits`, per process |
+| [`SLOTS`](#model-slots-slots) | [`drew/drawer/slots.py`](drew/drawer/slots.py) | Memory: the drawings running in `ModelSlots.running`, per process |
 
 ## Rate limit (`QUOTA`)
 
@@ -65,13 +66,44 @@ stateDiagram-v2
   the oldest hit leaves the window. A refused hit doesn't count.
 - **Doesn't track:** forgetting idle callers (`forget_idle`, past `MAX_KEYS` callers), which only frees memory.
 
+## Model slots (`SLOTS`)
+
+How many drawings are running the model at once, against `DRAW_CONCURRENCY` (2 by default). It keeps a burst of
+visitors from loading the model's memory several times over on the API's 512 MB.
+
+```mermaid
+stateDiagram-v2
+  [*] --> idle
+  idle --> busy: start
+  idle --> full: start
+  busy --> full: start
+  busy --> idle: finish
+  full --> busy: finish
+  full --> idle: finish
+```
+
+> Not drawn, since they keep the state: `start` and `finish` while busy with slots on both sides
+
+| Move | Made by |
+|---|---|
+| `start` | `ModelSlots.take`, before `/api/draw` runs the model; it picks `full` when the drawing takes the last slot |
+| `finish` | `ModelSlots.release`, in `draw`'s `finally`, once the model's thread is done (even if the request was cancelled) |
+
+- **The state is derived.** `slots_state(running, limit)` works it out from the drawings running; nothing stores it.
+- **Refused starts.** `start` isn't allowed from `full`, so the request gets a 503 with the wait message and
+  `Retry-After: 1`. There's no queue: the visitor sends the prompt again, as with a full `QUOTA`.
+- **Refused finishes.** `finish` isn't allowed from `idle`: releasing a slot nobody took raises.
+- **Doesn't track:** which request holds a slot, or how long it has run.
+
 ## Not tables
 
 These look like they move through steps, but don't:
 
 - **The request body limit** (`BodyLimit`) counts bytes as they arrive and refuses past `MAX_BODY_BYTES`: a count
   within one request, not a status.
-- **A drawing request** runs top to bottom in one call (`draw` in `routes.py`): check the limit, draw, answer, then
-  save in the background. Nothing keeps where it got to.
+- **A drawing request** runs top to bottom in one call (`draw` in `routes.py`): check the limit, take a slot, draw,
+  give the slot back, answer, then save in the background. Nothing keeps where it got to beyond its slot (`SLOTS`).
 - **Stored drawings** have no status column: a row is written once and never changes.
-- **The model** loads once at startup (`lifespan`) and stays loaded.
+- **The model** loads once at startup (`lifespan`), after its weights are checked, and stays loaded.
+- **A weights download** (`fetch` in `drew/drawer/weights.py`) runs top to bottom in one call during the build:
+  download to a `.part` file, check the hash, rename. A failed one leaves nothing behind.

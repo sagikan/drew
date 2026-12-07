@@ -15,9 +15,10 @@ class Settings:
     trust_proxy: int = 0
     model: str = "placeholder"
     draw_limit_per_minute: int = 20
+    draw_concurrency: int = 2
 
     @classmethod
-    def from_env(cls) -> "Settings":
+    def from_env(cls) -> Settings:
         """Reads the settings from environment variables"""
         production = os.environ.get("APP_ENV") == "production"
         origins = tuple(
@@ -32,6 +33,7 @@ class Settings:
             trust_proxy=int(os.environ.get("TRUST_PROXY") or (1 if production else 0)),
             model=os.environ.get("DREW_MODEL") or "placeholder",
             draw_limit_per_minute=int(os.environ.get("DRAW_LIMIT_PER_MINUTE") or 20),
+            draw_concurrency=int(os.environ.get("DRAW_CONCURRENCY") or 2),
         )
 
     def check(self) -> None:
@@ -48,6 +50,9 @@ class Settings:
 
         if self.draw_limit_per_minute < 1:
             problems.append("DRAW_LIMIT_PER_MINUTE must be 1 or more.")
+
+        if self.draw_concurrency < 1:
+            problems.append("DRAW_CONCURRENCY must be 1 or more.")
 
         if problems:
             raise RuntimeError("Unsafe configuration:\n- " + "\n- ".join(problems))

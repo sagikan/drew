@@ -2,20 +2,34 @@ import psycopg
 import pytest
 from pydantic import ValidationError
 
-from drew.drawer import GRID_SIZE
+from drew.drawer import GRID_SIZE, ModelSlots, Weights
+from drew.drawer.weights import version_of
 from drew.routes import MAX_PROMPT_LENGTH, DrawRequest
 
 PROMPT = {"prompt": "a cat"}
+WEIGHTS = (Weights("tiny.bin", "https://example.com/tiny.bin", "0" * 64),)
 
 
 class OffTheGrid:
     """A model that draws past the grid's edge"""
 
     name = "off-the-grid"
+    weights = ()
 
     def draw(self, prompt, size):
         """Draws one dot just off the right edge"""
         return [[(size, 0)]]
+
+
+class Trained:
+    """A model with weights, standing in for a trained one"""
+
+    name = "trained"
+    weights = WEIGHTS
+
+    def draw(self, prompt, size):
+        """Draws one dot in the corner"""
+        return [[(0, 0)]]
 
 
 class TestDrawRequest:
@@ -77,12 +91,32 @@ class TestDraw:
         assert limited.json() == {"error": "Drew needs a moment. Try again shortly."}
         assert other.status_code == 200
 
+    def test_names_the_weights_a_drawing_came_from(self, client):
+        client.app.state.drawer = Trained()
+        response = client.post("/api/draw", json=PROMPT)
+
+        assert response.json()["model"] == f"trained@{version_of(WEIGHTS)}"
+
     def test_reports_a_model_that_breaks_the_grid(self, client):
         client.app.state.drawer = OffTheGrid()
         response = client.post("/api/draw", json=PROMPT)
 
         assert response.status_code == 500
         assert response.json() == {"error": "Drew couldn't draw that."}
+        assert client.app.state.slots.running == 0
+
+    def test_turns_away_a_drawing_while_every_slot_is_in_use(self, client):
+        client.app.state.slots = ModelSlots(1)
+        client.app.state.slots.take()
+        busy = client.post("/api/draw", json=PROMPT)
+        client.app.state.slots.release()
+        free = client.post("/api/draw", json=PROMPT)
+
+        assert busy.status_code == 503
+        assert busy.headers["Retry-After"] == "1"
+        assert busy.json() == {"error": "Drew needs a moment. Try again shortly."}
+        assert free.status_code == 200
+        assert client.app.state.slots.running == 0
 
     def test_keeps_nothing_without_a_database(self, client, monkeypatch):
         saved = []

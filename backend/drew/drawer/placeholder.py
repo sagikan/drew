@@ -11,6 +11,7 @@ class PlaceholderDrawer:
     """Stands in until a trained model exists: a mirrored doodle that's the same every time for a prompt"""
 
     name = "placeholder"
+    weights = ()
 
     def draw(self, prompt: str, size: int) -> list[Stroke]:
         """Walks a few pens around the left half of the grid and mirrors each walk onto the right half"""

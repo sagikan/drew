@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .config import Settings
-from .drawer import load_drawer
+from .drawer import ModelSlots, load_drawer, model_label
 from .middleware import BodyLimit, SecurityHeaders
 from .ratelimit import RateLimiter
 from .routes import MAX_PROMPT_LENGTH, router
@@ -31,8 +31,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Loads the model once, before the first request"""
         app.state.drawer = load_drawer(settings.model)
         log.info(
-            "Drawing with the %s model; drawings are %s",
-            settings.model,
+            "Drawing with the %s model, %d at a time; drawings are %s",
+            model_label(app.state.drawer),
+            settings.draw_concurrency,
             "saved" if settings.database_url else "not saved (no DATABASE_URL)",
         )
         yield
@@ -40,6 +41,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="Drew", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
     app.state.limiter = RateLimiter(settings.draw_limit_per_minute, 60)
+    app.state.slots = ModelSlots(settings.draw_concurrency)
 
     # Listed innermost first: security headers wrap everything, and CORS wraps the size check so a 413 stays readable
     app.add_middleware(BodyLimit, max_bytes=MAX_BODY_BYTES)
