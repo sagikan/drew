@@ -1,0 +1,13 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+# Database tests run only in CI: pytest -m db
+addopts = "-q -m \"not db\""
+markers = ["db: needs the throwaway PostgreSQL that CI provides; never run on this machine"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "ASYNC"]
