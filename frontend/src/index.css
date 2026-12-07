@@ -1,0 +1,162 @@
+:root {
+  --bg: #fafafa;
+  --ink: #0a0a0a;
+  --dot: #d4d4d4;
+  --muted: #8f8f8f;
+  --surface: #ffffff;
+  --border: rgb(0 0 0 / 0.08);
+  --border-focus: rgb(0 0 0 / 0.16);
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 12px 32px -8px rgb(0 0 0 / 0.08);
+  --error: #dc2626;
+
+  color-scheme: light dark;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0a0a0a;
+    --ink: #f5f5f5;
+    --dot: #303030;
+    --muted: #737373;
+    --surface: #161616;
+    --border: rgb(255 255 255 / 0.08);
+    --border-focus: rgb(255 255 255 / 0.16);
+    --shadow: 0 12px 32px -8px rgb(0 0 0 / 0.6);
+    --error: #f87171;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.grid {
+  position: fixed;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.prompt {
+  position: fixed;
+  left: 50%;
+  bottom: max(24px, env(safe-area-inset-bottom));
+  width: min(680px, calc(100% - 32px));
+  transform: translateX(-50%);
+}
+
+.prompt-error {
+  margin: 0 0 12px;
+  font-size: 13px;
+  text-align: center;
+  color: var(--error);
+}
+
+.prompt-box {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 8px 8px 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 26px;
+  box-shadow: var(--shadow);
+  transition: border-color 0.15s ease;
+}
+
+.prompt-box:focus-within {
+  border-color: var(--border-focus);
+}
+
+.prompt textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  line-height: 24px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-focus) transparent;
+}
+
+.prompt textarea::placeholder {
+  color: var(--muted);
+}
+
+.prompt-count {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 36px;
+  color: var(--muted);
+  user-select: none;
+}
+
+.prompt-count.full {
+  color: var(--error);
+}
+
+.send {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--bg);
+  cursor: pointer;
+  transition: opacity 0.15s ease, transform 0.1s ease;
+}
+
+.send:disabled {
+  opacity: 0.16;
+  cursor: default;
+}
+
+.send:not(:disabled):active {
+  transform: scale(0.94);
+}
+
+.send:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .prompt {
+    bottom: max(12px, env(safe-area-inset-bottom));
+    width: calc(100% - 24px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prompt-box,
+  .send {
+    transition: none;
+  }
+}
