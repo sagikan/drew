@@ -1,0 +1,57 @@
+# Dependencies
+node_modules/
+.venv/
+
+# Environments
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Build outputs
+dist/
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Editor and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Test coverage
+coverage/
+.coverage
+
+# Keys, certificates and database dumps
+*.pem
+*.key
+*.crt
+*.p12
+*.dump
+*.sql.gz
+*.sql.gz.gpg
+backups/
+
+# Model weights
+*.pt
+*.pth
+*.onnx
+*.safetensors
+
+# Claude Code's local settings, and its MCP server registration (it names this machine's paths)
+.claude/
+.mcp.json
+
+# Private notes
+LIMITS.md
+CLAUDE.md
