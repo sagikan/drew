@@ -1,1 +1,3 @@
 # PyTorch for the CPU, used by CI and by the tests in WSL
+# The same version as requirements-rocm.txt, from PyTorch's CPU index (Linux, Python 3.12)
+torch @ https://download.pytorch.org/whl/cpu/torch-2.9.1%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=7417d8c565f219d3455654cb431c6d892a3eb40246055e14d645422de13b9ea1

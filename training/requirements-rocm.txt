@@ -1,1 +1,6 @@
 # PyTorch for the RX 9070 XT on Windows, from AMD's own index
+# Wheel links with their sha256, as AMD's install page gives them (ROCm 7.2, Python 3.12)
+rocm[libraries] @ https://repo.radeon.com/rocm/windows/rocm-rel-7.2/rocm-7.2.0.dev0.tar.gz#sha256=18cec156ac620c1a2ad84266fbb9a376d98f2a80b35f73bf98ac12032b0fd3d2
+rocm-sdk-core @ https://repo.radeon.com/rocm/windows/rocm-rel-7.2/rocm_sdk_core-7.2.0.dev0-py3-none-win_amd64.whl#sha256=f8dac46ea54d570dd73a694e9f6793e80889a8168dd484be57b0d2f65079dde3
+rocm-sdk-libraries-custom @ https://repo.radeon.com/rocm/windows/rocm-rel-7.2/rocm_sdk_libraries_custom-7.2.0.dev0-py3-none-win_amd64.whl#sha256=29a155b8f0da7b4ea05481ba665dc08749462a66bfc7cee27a6976bdea41f0cc
+torch @ https://repo.radeon.com/rocm/windows/rocm-rel-7.2/torch-2.9.1%2Brocmsdk20260116-cp312-cp312-win_amd64.whl#sha256=acd7a029ad3e9f86c36b6a1c9baf191231487be85b35675a17c08d68dd8c9475
