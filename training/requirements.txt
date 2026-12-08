@@ -1,3 +1,4 @@
 # Everything except PyTorch, pinned to exact versions released at least 7 days ago
 pytest==9.2.0
 ruff==0.17.6
+nltk==3.10.4
