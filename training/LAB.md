@@ -2,6 +2,8 @@
 
 Results and findings from the training work, oldest first.
 
+> `drew-data` is a local folder outside the repo: it holds the datasets, the scripts that explore them, and every run's output, none of which is committed.
+
 ## PyTorch on the GPU (2026-12-08)
 
 ### Setup
@@ -9,7 +11,7 @@ Results and findings from the training work, oldest first.
 | What | Value |
 |---|---|
 | Machine | Windows 11, AMD Radeon RX 9070 XT |
-| Python | 3.12.10 (`C:\drew-data\.venv`), matching `.python-version` |
+| Python | 3.12.10 (`drew-data\.venv`), matching `.python-version` |
 | PyTorch (GPU) | `2.9.1+rocmsdk20260116`, HIP 7.2.26024, from AMD's ROCm 7.2 Windows wheels |
 | PyTorch (CPU) | `2.9.1+cpu`, for CI and the tests in WSL |
 
@@ -19,7 +21,7 @@ torchvision, torchaudio and `rocm-sdk-devel`, which Drew doesn't use.
 
 ### GPU check
 
-`C:\drew-data\gpu_check.py`: one 4096×4096 float32 matrix multiply, averaged over 5 runs after a warm-up.
+`drew-data\gpu_check.py`: one 4096×4096 float32 matrix multiply, averaged over 5 runs after a warm-up.
 
 | | Time | Notes |
 |---|---|---|
@@ -30,7 +32,7 @@ The results agree within 0.001.
 
 ### Tiny MLP
 
-`C:\drew-data\mlp_check.py`: 128 → 1024 → 10 with ReLU, Adam (lr 1e-3), 4096 random samples with random labels,
+`drew-data\mlp_check.py`: 128 → 1024 → 10 with ReLU, Adam (lr 1e-3), 4096 random samples with random labels,
 batches of 512, 10 warm-up steps, then 60 seconds.
 
 | Run | Steps/s | Loss after warm-up | Loss later |
@@ -60,10 +62,10 @@ different random data from the same seed.
 | What | Value |
 |---|---|
 | NLTK | 3.10.4, pinned in `requirements.txt`, installed in both venvs |
-| WordNet | 3.0, `C:\drew-data\raw\corpora\wordnet.zip` (10.3 MB), read from the zip |
-| `NLTK_DATA` | `C:\drew-data\raw`, set as a user environment variable on Windows |
-| GloVe | `glove.6B.100d.txt` (332 MB) from `glove.6B.zip`, in `C:\drew-data\raw\` |
-| Doodles | Quick, Draw! simplified `.ndjson`, one file per subject, in `C:\drew-data\raw\doodles\` |
+| WordNet | 3.0, `drew-data\raw\corpora\wordnet.zip` (10.3 MB), read from the zip |
+| `NLTK_DATA` | `drew-data\raw`, set as a user environment variable on Windows |
+| GloVe | `glove.6B.100d.txt` (332 MB) from `glove.6B.zip`, in `drew-data\raw\` |
+| Doodles | Quick, Draw! simplified `.ndjson`, one file per subject, in `drew-data\raw\doodles\` |
 
 ### Quick, Draw! subjects
 
@@ -87,8 +89,8 @@ GloVe rank is the subject's line number in `glove.6B.100d.txt`, which is sorted 
 
 ### Checks
 
-- `C:\drew-data\doodle_check.py` reads the first line of `cat.ndjson` with `json.loads`: subject `cat`, 9 strokes.
-- `C:\drew-data\glove_check.py` streams `glove.6B.100d.txt` to the line for `cat` and builds a tensor from it: 100
+- `drew-data\doodle_check.py` reads the first line of `cat.ndjson` with `json.loads`: subject `cat`, 9 strokes.
+- `drew-data\glove_check.py` streams `glove.6B.100d.txt` to the line for `cat` and builds a tensor from it: 100
   values, starting `0.23088 0.28283 0.6318 -0.59411`.
 - WordNet has 10 synsets for `cat`, among them `cat.n.01` (the animal), `guy.n.01` and `cat.n.03`.
 
@@ -107,14 +109,14 @@ GloVe rank is the subject's line number in `glove.6B.100d.txt`, which is sorted 
 
 ### Setup
 
-`C:\drew-data\doodle_explore.py` reads each subject's file once and:
+`drew-data\doodle_explore.py` reads each subject's file once and:
 
 - draws 25 random doodles on a 5×5 sheet, each stroke in a lighter shade than the one before it and
   unrecognized doodles on a grey cell;
 - prints the counts below, over every doodle;
 - draws the 10 doodles with the most points and the 10 with the most strokes.
 
-The sheets are in `C:\drew-data\runs\explore\`, and the whole run takes about 10 s. A second pass with recognized doodles
+The sheets are in `drew-data\runs\explore\`, and the whole run takes about 10 s. A second pass with recognized doodles
 only drew a random 10 from above that subject's 99th percentile of points.
 
 ### Counts
@@ -154,3 +156,67 @@ Median / 95th / 99th percentile. Points are those of Google's simplified files.
 - **No cutoff on the simplified files' point counts.** The recognized tail is mostly good drawings.
 - **A doodle over the maximum sequence length is dropped, never truncated.** The maximum is measured in tokens and
   covers about 99% of recognized doodles across all subjects. A truncated doodle ends partway through the drawing.
+
+## Fitting doodles to the grid (2026-12-10)
+
+### Setup
+
+`drew_training/fit.py` turns a doodle into a drawing on the 32×32 grid: it scales the doodle by one factor so its
+longer side spans the grid inside a margin, centers the shorter side, rounds every point to the nearest dot, drops
+repeated points, and simplifies each stroke with Ramer–Douglas–Peucker at grid scale. A doodle that breaks the API's
+limits afterwards is rejected with the rule it breaks, never cut. `drew_training/check.py` applies the rules of the
+API's `Drawing` (`backend/drew/drawer/base.py`), and a test fails if the two sets of limits ever differ.
+
+`drew-data\fit_explore.py` fits every doodle of every subject, prints the counts below, and draws the same 25
+doodles as the exploration sheets on the dot grid, into `drew-data\runs\fit\` (`<subject>_m1_e0.75.png`). This run
+used a margin of 1 dot and an epsilon of 0.75 dots.
+
+### Counts
+
+Median / 95th / 99th percentile over every doodle, recognized or not. Raw counts are those of Google's simplified
+files, from the exploration above.
+
+| Subject | Rejected | Points per stroke, raw | Points per stroke, fitted | Points per doodle, raw | Points per doodle, fitted |
+|---|---|---|---|---|---|
+| car | 20 | 9 / 28 / 37 | 5 / 16 / 21 | 50 / 84 / 113 | 30 / 52 / 69 |
+| flower | 10 | 9 / 50 / 66 | 6 / 28 / 36 | 60 / 90 / 117 | 35 / 52 / 68 |
+| tree | 19 | 6 / 49 / 111 | 4 / 27 / 59 | 48 / 130 / 224 | 28 / 73 / 123 |
+| star | 8 | 18 / 32 / 39 | 10 / 17 / 21 | 24 / 38 / 61 | 13 / 22 / 40 |
+| house | 8 | 6 / 18 / 25 | 4 / 10 / 14 | 25 / 50 / 70 | 15 / 33 / 46 |
+| fish | 4 | 6 / 27 / 31 | 4 / 15 / 17 | 30 / 55 / 78 | 18 / 33 / 48 |
+| sun | 10 | 3 / 19 / 33 | 2 / 11 / 19 | 39 / 69 / 93 | 27 / 43 / 59 |
+| bicycle | 9 | 4 / 17 / 22 | 3 / 10 / 12 | 53 / 85 / 108 | 33 / 54 / 67 |
+| cat | 15 | 4 / 20 / 28 | 3 / 12 / 16 | 58 / 93 / 118 | 37 / 59 / 74 |
+| clock | 1 | 4 / 27 / 30 | 3 / 15 / 16 | 38 / 59 / 80 | 23 / 37 / 51 |
+| **Total** | **104 (0.0075%)** | | | | |
+
+Strokes per doodle are the same before and after fitting, at every percentile and for every subject.
+
+### Rejections
+
+| Rule broken | Doodles | Unrecognized | What they are |
+|---|---|---|---|
+| A stroke has 1 to 256 points | 66 | 62 | One stroke of 303 to 1,102 raw points that still has over 256 after fitting |
+| A drawing has at most 64 strokes | 38 | 38 | 66 to 226 strokes |
+
+No doodle has an empty stroke.
+
+### Findings
+
+- **Fitting cuts points by 31–46% at the median** and by 34–45% at the 99th percentile, without dropping a stroke.
+  Star loses the most at the median (24 to 13), sun the least (39 to 27): its rays were already two-point lines.
+- **Rejections are negligible.** 104 of 1,383,538 doodles, and 100 of them are unrecognized. Four recognized doodles
+  are lost across all ten subjects, each for one stroke of several hundred points.
+- **Every fitted drawing passes the checker:** 0 failures in every subject.
+- **Tree keeps the longest tail.** Its 99th percentile is 123 points per doodle, against at most 74 for every other
+  subject. On its sheet, scribbled canopies stay tangles of crossing lines.
+- **Circles become polygons.** Wheels and clock faces come out with about 6 to 8 sides; clock's points per stroke
+  levels off at 15–16 from the 95th percentile up. On the bicycle sheet, small wheels with spokes crowd into a few
+  dots, while frames and handlebars stay clear.
+- **Every subject stays recognizable** on the 32×32 grid: all ten sheets, set against the exploration sheets of the
+  same doodles.
+
+### Decisions
+
+- **The margin stays at 1 dot and epsilon at 0.75 dots.**
+- **A doodle that breaks the API's limits after fitting is dropped**, with the rule it breaks recorded.
