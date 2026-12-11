@@ -1,6 +1,7 @@
 from math import hypot, inf
 
-from .check import GRID_SIZE, MAX_STROKES, check
+from .check import check
+from .drawing import GRID_SIZE, MAX_STROKES, GridDrawing, GridPoint, GridStroke
 
 MARGIN = 1
 EPSILON = 0.75
@@ -8,8 +9,6 @@ EPSILON = 0.75
 
 type Point = tuple[float, float]
 type Stroke = list[Point]
-type GridPoint = tuple[int, int]
-type GridStroke = list[GridPoint]
 type RawStroke = list[list[float]]
 
 
@@ -40,7 +39,7 @@ def scale_and_center(strokes: list[Stroke], size: int, margin: int) -> list[Stro
     ]
 
 
-def round_to_grid(strokes: list[Stroke]) -> list[GridStroke]:
+def round_to_grid(strokes: list[Stroke]) -> GridDrawing:
     """Moves every point to its nearest grid dot"""
     return [[(round(x), round(y)) for x, y in stroke] for stroke in strokes]
 
@@ -104,9 +103,7 @@ class Rejected(Exception):
     """A doodle that can't become a drawing, with the rule it breaks as its message"""
 
 
-def fit(
-    raw: list[RawStroke], size: int = GRID_SIZE, margin: int = MARGIN, epsilon: float = EPSILON
-) -> list[GridStroke]:
+def fit(raw: list[RawStroke], size: int = GRID_SIZE, margin: int = MARGIN, epsilon: float = EPSILON) -> GridDrawing:
     """Fits a QuickDraw doodle onto the grid, or raises Rejected with the rule it breaks"""
     if not raw:
         raise Rejected("A doodle has at least one stroke.")

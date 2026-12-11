@@ -1,6 +1,4 @@
-GRID_SIZE = 32
-MAX_STROKES = 64
-MAX_POINTS = 256
+from .drawing import GRID_SIZE, MAX_POINTS, MAX_STROKES
 
 
 def is_point(value: object) -> bool:
