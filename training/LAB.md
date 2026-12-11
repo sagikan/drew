@@ -318,3 +318,97 @@ Tokens per drawing are median / 95th / 99th percentile.
   truncated.
 - **The maximum covers at least 99% of every subject**, not 99% of all subjects pooled, so the detailed drawings of
   tree, cat and bicycle stay in the data. This replaces the pooled 99% set when exploring the doodles.
+
+## Token dataset (2026-12-11)
+
+### Setup
+
+`drew_training/dataset.py` keeps a doodle when it is recognized, `fit` accepts it and its tokens number at most
+`MAX_TOKENS` (128, in `codec.py`), and writes the kept sequences into one folder:
+
+| File | Holds |
+|---|---|
+| `tokens.bin` | Every kept sequence back to back, as little-endian 16-bit integers, one subject after another |
+| `index.npy` | One row per drawing: where its tokens start, how many, its subject and its Quick, Draw! `key_id` |
+| `meta.json` | The subject names, the totals, the grid and vocabulary sizes, the maximum, `fit`'s settings, and per subject how many doodles were kept and why the rest were left out |
+
+`meta.json` is written last, so a run that fails partway leaves no dataset that loads. `load_dataset` maps
+`tokens.bin` read-only without reading it into memory, and refuses a dataset written for another grid, vocabulary or
+maximum, or whose files disagree with its meta. Only the subject is stored, never a caption. NumPy 2.5.5 is pinned in
+`requirements.txt`.
+
+`drew-data\tokens_prepare.py` writes the dataset of all ten subjects into `drew-data\processed\tokens\`, then loads it
+back.
+
+### Counts
+
+| Subject | Kept | Unrecognized | Over 128 tokens | Rejected by `fit` |
+|---|---|---|---|---|
+| car | 160,780 | 21,975 | 9 | 0 |
+| flower | 138,809 | 5,982 | 27 | 0 |
+| tree | 137,302 | 6,207 | 1,208 | 4 |
+| star | 132,812 | 4,805 | 2 | 0 |
+| house | 132,380 | 3,037 | 3 | 0 |
+| fish | 126,419 | 7,730 | 1 | 0 |
+| sun | 129,617 | 4,150 | 14 | 0 |
+| bicycle | 122,517 | 3,987 | 23 | 0 |
+| cat | 103,024 | 20,171 | 7 | 0 |
+| clock | 118,638 | 1,893 | 5 | 0 |
+| **All** | **1,302,298** | **79,937** | **1,299** | **4** |
+
+| File | Size |
+|---|---|
+| `tokens.bin` | 85.6 MB (42,776,278 tokens) |
+| `index.npy` | 24.7 MB (19 bytes a drawing) |
+| `meta.json` | 1.8 KB |
+
+### Findings
+
+- **The dataset keeps 94.1% of the doodles.** Almost all of the rest are unrecognized (5.8%); the 128-token maximum
+  drops 0.09% and `fit` 4 doodles. Every count agrees with the earlier runs: the kept and over-128 drawings add up to
+  each subject's recognized fitted drawings from the sequence-length run.
+- **All four recognized doodles `fit` rejects are trees**, each for a stroke of more than 256 points.
+- **The whole dataset takes 110 MB**, against 647 MB of raw files, at 32.8 tokens a drawing on average.
+
+## Train, validation and test split (2026-12-11)
+
+### Setup
+
+`assign_parts` in `drew_training/dataset.py` puts each drawing in a part by a hash of its Quick, Draw! `key_id`
+alone: the first 8 bytes of its BLAKE2b hash, as a fraction of 2⁶⁴, below 0.95 for train, below 0.975 for
+validation, and test above. `write_split` saves the parts as `split.npy` (one byte a drawing, in the index's order)
+next to the dataset; `load_split` returns each part's drawing numbers and refuses a split that doesn't cover the
+dataset. Writing a dataset removes the split of the one it replaces. A test pins the parts of key_ids 1 to 100,000,
+so a change to the hash fails it.
+
+`drew-data\tokens_split.py` saves the split of `drew-data\processed\tokens\`, prints each part's share, overall and
+per subject, and counts the `key_id`s that appear more than once.
+
+### Counts
+
+| Subject | Train | Validation | Test |
+|---|---|---|---|
+| car | 95.035% | 2.451% | 2.514% |
+| flower | 94.951% | 2.521% | 2.528% |
+| tree | 94.939% | 2.533% | 2.528% |
+| star | 95.043% | 2.428% | 2.528% |
+| house | 94.972% | 2.506% | 2.522% |
+| fish | 95.021% | 2.504% | 2.474% |
+| sun | 95.005% | 2.514% | 2.482% |
+| bicycle | 94.983% | 2.553% | 2.464% |
+| cat | 94.938% | 2.477% | 2.585% |
+| clock | 94.994% | 2.444% | 2.562% |
+| **All** | **1,237,049 (94.990%)** | **32,465 (2.493%)** | **32,784 (2.517%)** |
+
+`split.npy` takes 1.3 MB.
+
+### Findings
+
+- **Every subject is split within 0.09 points of 95 / 2.5 / 2.5** (the farthest: cat's test share, 2.585%), without
+  splitting per subject.
+- **No `key_id` repeats** across the 1,302,298 drawings, so each drawing is in exactly one part.
+
+### Decisions
+
+- **A drawing's part depends on its `key_id` alone.** Rewriting the dataset with other settings keeps every drawing
+  that stays in it in the same part, so no validation or test drawing ever reaches training.
