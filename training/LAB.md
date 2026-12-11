@@ -220,3 +220,101 @@ No doodle has an empty stroke.
 
 - **The margin stays at 1 dot and epsilon at 0.75 dots.**
 - **A doodle that breaks the API's limits after fitting is dropped**, with the rule it breaks recorded.
+
+## Drawing tokens (2026-12-11)
+
+### Setup
+
+`drew_training/codec.py` turns a fitted drawing into a list of tokens and back. The vocabulary has 1,028 tokens
+(`VOCAB_SIZE`, in `codec.py`):
+
+| Token | Id |
+|---|---|
+| `PAD` | 0 |
+| `START` | 1 |
+| `LIFT` | 2 |
+| `END` | 3 |
+| Grid point (x, y) | 4 + 32·y + x, from 4 to 1,027 |
+
+`encode` writes `START`, each stroke's points with `LIFT` between strokes, then `END`. `decode` reads the tokens back
+and rejects, with the rule broken, any sequence that is not `START`, one or more strokes of at least one point, then
+`END`: `PAD`, `START` or `END` inside, an empty stroke, the same point twice in a row within a stroke, an id outside
+the vocabulary, more than 64 strokes or more than 256 points in a stroke. `tests/test_codec.py` covers each rule.
+
+The grid size, the API's limits and the grid point and stroke types now live in `drew_training/drawing.py`, shared by
+`check.py`, `fit.py` and `codec.py`.
+
+`drew-data\codec_check.py` fits every doodle of every subject, encodes and decodes each fitted drawing, and counts
+those that come back different or that `decode` rejects.
+
+### Round trip
+
+| Subject | Fitted drawings | Failures |
+|---|---|---|
+| car | 182,744 | 0 |
+| flower | 144,808 | 0 |
+| tree | 144,702 | 0 |
+| star | 137,611 | 0 |
+| house | 135,412 | 0 |
+| fish | 134,146 | 0 |
+| sun | 133,771 | 0 |
+| bicycle | 126,518 | 0 |
+| cat | 123,187 | 0 |
+| clock | 120,535 | 0 |
+| **Total** | **1,383,434** | **0** |
+
+### Findings
+
+- **Encoding loses nothing.** Every fitted drawing in all ten subjects decodes back to the same strokes.
+- **Fitting never breaks the token grammar.** `decode` rejected none of the 1,383,434 fitted drawings, so none has an
+  empty stroke or the same point twice in a row.
+
+### Decisions
+
+- **Strokes are written as absolute grid points**, one token per dot, with `LIFT` only between strokes.
+- **`PAD` is not part of a drawing.** It only fills out batches, and `decode` rejects it.
+
+## Sequence lengths (2026-12-11)
+
+### Setup
+
+`drew-data\tokens_explore.py` fits every recognized doodle of every subject, encodes it, and measures its length in
+tokens, `START` and `END` included. Unrecognized doodles and those `fit` rejects are left out. It prints two cutoffs,
+each rounded up to a multiple of 16, and the drawings longer than each: the 99th percentile of all subjects pooled,
+and the largest of the subjects' own 99th percentiles.
+
+### Counts
+
+Tokens per drawing are median / 95th / 99th percentile.
+
+| Subject | Drawings | Tokens per drawing | Longest | Over 80 tokens | Over 128 tokens |
+|---|---|---|---|---|---|
+| car | 160,789 | 35 / 56 / 71 | 190 | 647 (0.40%) | 9 (0.01%) |
+| flower | 138,836 | 39 / 57 / 73 | 194 | 677 (0.49%) | 27 (0.02%) |
+| tree | 138,510 | 32 / 76 / 124 | 287 | 5,969 (4.31%) | 1,208 (0.87%) |
+| star | 132,814 | 16 / 24 / 33 | 183 | 16 (0.01%) | 2 (0.00%) |
+| house | 132,383 | 19 / 39 / 55 | 177 | 100 (0.08%) | 3 (0.00%) |
+| fish | 126,420 | 21 / 37 / 49 | 173 | 37 (0.03%) | 1 (0.00%) |
+| sun | 129,631 | 35 / 52 / 65 | 182 | 306 (0.24%) | 14 (0.01%) |
+| bicycle | 122,540 | 41 / 68 / 82 | 160 | 1,555 (1.27%) | 23 (0.02%) |
+| cat | 103,031 | 46 / 70 / 83 | 151 | 1,344 (1.30%) | 7 (0.01%) |
+| clock | 118,643 | 28 / 45 / 59 | 169 | 227 (0.19%) | 5 (0.00%) |
+| **All** | **1,303,597** | **32 / 58 / 78** | **287** | **10,878 (0.83%)** | **1,299 (0.10%)** |
+
+80 tokens is the pooled 99th percentile (78) rounded up; 128 is the largest subject's, tree's (124).
+
+### Findings
+
+- **Sequences are short.** Half of all drawings take 32 tokens or fewer, and 99% take 78 or fewer.
+- **Tree has the longest tail.** Its 99th percentile is 124 tokens, against at most 83 (cat) for every other
+  subject, and its longest drawing takes 287.
+- **A pooled cutoff falls on the detailed subjects.** At 80 tokens, 0.83% of all drawings are over, but 4.31% of
+  tree, 1.30% of cat and 1.27% of bicycle.
+- **At 128 tokens, 0.10% of all drawings are over:** 0.87% of tree, and at most 0.02% of any other subject.
+
+### Decisions
+
+- **The maximum sequence length is 128 tokens**, `START` and `END` included. A longer drawing is dropped, never
+  truncated.
+- **The maximum covers at least 99% of every subject**, not 99% of all subjects pooled, so the detailed drawings of
+  tree, cat and bicycle stay in the data. This replaces the pooled 99% set when exploring the doodles.
