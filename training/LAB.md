@@ -502,3 +502,85 @@ The 15 training names and seven templates make 105 captions.
 - **`bike` stays in training**, as it is too close to `bicycle` to be a real test.
 - **A subject with no suitable synonym keeps its label alone.**
 - **Captions are sampled, not stored.** The dataset holds only each drawing's subject.
+
+## Prompt vocabulary (2026-12-12)
+
+### Setup
+
+`drew_training/text/vocab.py` turns a prompt into word ids. `tokenize` lowercases it, turns every character that isn't
+a letter or a digit into a space, splits on spaces and keeps the first 24 words (`MAX_WORDS`). `Vocab.encode` then looks
+up each word's id and skips the words outside the vocabulary.
+
+`write_vocab` trims GloVe to its 40,000 most common words that `tokenize` can produce, plus any required word further
+down, and refuses to write when GloVe lacks a required word. `load_vocab` refuses words and vectors whose counts don't
+match. `drew-data\vocab_prepare.py` writes the vocabulary into `drew-data\processed\vocab\`, requiring every word the
+templates make of the training and held-out names, then loads it back.
+
+| File | Holds | Size |
+|---|---|---|
+| `vocab.txt` | One word per line; the word on line n has id n | 0.3 MB |
+| `vectors.npy` | 40,001 rows of 100 16-bit floats; row 0 is zeros, for padding (`PAD_ID`) | 8.0 MB |
+
+### Checks
+
+- The vocabulary holds 40,000 words, among them all 36 words the captions use.
+- `tokenize` was compared with its JavaScript equivalent, `/[^\p{L}\p{N}]/gu`, on every Unicode character. They differ
+  on 9,661 characters, all of them added to Unicode after the version Python 3.12 knows (15.0).
+
+### Findings
+
+- **5% of GloVe's most common entries can't come from a prompt.** 2,091 of its first 42,091 are skipped, such as `,`,
+  `'s` and `full-scale`, so the 40,000th word kept is at rank 42,091 (`urals`).
+- **The caption words add nothing to the 40,000.** They are all common enough to be kept without being required.
+
+### Decisions
+
+- **Accented letters are kept**, so `café` stays one word. The vocabulary has 111 words with characters outside ASCII.
+- **Vectors are stored as 16-bit floats** and converted to 32-bit in the encoder.
+- **Held-out names are in the vocabulary.** They are kept out of training captions, but the model has to be able to read
+  them.
+
+## Text encoder (2026-12-12)
+
+### Setup
+
+`Encoder` in `drew_training/model/encoder.py` is a Deep Averaging Network (Iyyer et al., 2015). It averages the GloVe
+vectors of a prompt's words, leaving out the padding, and passes the average through an MLP (linear, GELU, linear)
+whose output is reshaped into a prefix of 4 vectors (`PREFIX_LENGTH`) of the given width. A prompt with no known words
+uses a trainable vector in place of the average.
+
+The word vectors are frozen. `tests/model/test_encoder.py` takes one training step and checks that everything changes
+but them.
+
+### Similarity of averages
+
+`drew-data\encoder_check.py` prints the cosine similarity between the prompts' averages, before the MLP:
+
+| | cat | kitten | a cat | house |
+|---|---|---|---|---|
+| cat | 1.00 | 0.56 | 0.80 | 0.38 |
+| kitten | 0.56 | 1.00 | 0.34 | 0.11 |
+| a cat | 0.80 | 0.34 | 1.00 | 0.60 |
+| house | 0.38 | 0.11 | 0.60 | 1.00 |
+
+A one-off comparison weighted each word by the logarithm of its rank, so that rarer words count for more. Similarity to
+cat / kitten / house:
+
+| Prompt | Plain average | Weighted by rank |
+|---|---|---|
+| a cat | 0.80 / 0.34 / 0.60 | 0.97 / 0.50 / 0.48 |
+| draw a cat | 0.67 / 0.21 / 0.59 | 0.77 / 0.29 / 0.52 |
+| drawing of a cat | 0.60 / 0.16 / 0.65 | 0.78 / 0.31 / 0.57 |
+
+### Findings
+
+- **A bare name lands near its synonym.** `cat` is closer to `kitten` (0.56) than to `house` (0.38).
+- **Template words pull the average away from the subject.** `a cat` is closer to `house` (0.60) than to `kitten`
+  (0.34), as "a" is half of its average, and `drawing of a cat` is closer to `house` (0.65) than to `cat` (0.60).
+- **Weighting by rank helps, but doesn't remove the effect.** Every prompt moves closer to `cat` and away from `house`,
+  yet `kitten` overtakes `house` only for `a cat`, and narrowly (0.50 against 0.48).
+
+### Decisions
+
+- **Every word counts equally in the average.** The similarities are from before any training, and the template words
+  come with every subject, so the MLP can learn to discount them.
