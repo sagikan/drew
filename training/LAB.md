@@ -412,3 +412,93 @@ per subject, and counts the `key_id`s that appear more than once.
 
 - **A drawing's part depends on its `key_id` alone.** Rewriting the dataset with other settings keeps every drawing
   that stays in it in the same part, so no validation or test drawing ever reaches training.
+
+## Subject names and captions (2026-12-12)
+
+### Setup
+
+`drew_training/caption.py` turns a subject into a caption: `sample_caption` picks one of the subject's names and one of
+seven templates at random, from a seeded generator, and `templatize` fills the template in. `add_article` puts "a" or
+"an" before a name by its first letter, unless `ARTICLE_EXCEPTIONS` (empty today) says otherwise.
+
+The names are in two files with the same layout, subject → names, both next to the code:
+
+| File | Holds |
+|---|---|
+| `names.toml` | The names used in training, each subject's own label first |
+| `holdouts.toml` | Names kept out of training, to test whether the model draws a word it never trained on |
+
+The templates are `{name}`, `{a_name}`, `the {name}`, `draw {a_name}`, `drawing of {a_name}`, `sketch {a_name}` and
+`{name} please`, where `{a_name}` is the name with its article.
+
+Candidates came from each subject's noun synsets in WordNet, the broader terms up to three levels above the right one,
+the narrower terms below it, and the 25 words nearest to the subject in GloVe. Each was then compared with its subject
+by the cosine similarity of their `glove.6B.100d.txt` vectors.
+
+### Names
+
+Similarity is to the subject's own label.
+
+| Subject | Other training names (similarity) | Held out (similarity) |
+|---|---|---|
+| bicycle | bike (0.90) | |
+| car | auto (0.67) | automobile (0.68), sedan (0.56) |
+| cat | kitty (0.45) | feline (0.49), kitten (0.56) |
+| clock | | |
+| fish | | salmon (0.76), trout (0.69) |
+| flower | bloom (0.54) | blossom (0.54), orchid (0.57) |
+| house | residence (0.62) | dwelling (0.44), cottage (0.51) |
+| star | | |
+| sun | | sunshine (0.55) |
+| tree | | oak (0.64), maple (0.49) |
+
+The 15 training names and seven templates make 105 captions.
+
+### Names left out of training
+
+| Name | Subject | Why |
+|---|---|---|
+| vehicle | car | Fits a bicycle too |
+| motorcar | car | Very rare in GloVe (rank 121,211), similarity 0.15 |
+| cycle | bicycle | Closer to clock (0.48) than to bicycle (0.38): its neighbors are "phase" and "process" |
+| wheel | bicycle | Only a part of one, and closer to car (0.67) than to bicycle (0.62) |
+| watch | clock | Mostly the verb: its neighbors are "watching" and "see" |
+| timepiece | clock | Fits a wristwatch too, and is rare in GloVe (rank 85,536) |
+| home | house | Too general: its neighbors are "away", "went" and "back" |
+| building | house | Fits any building |
+| asterisk | star | A printing character |
+| sunshine, sunlight | sun | The light, not the sun itself (`sunshine` is held out) |
+
+### Checks
+
+- All 105 captions are grammatical.
+- Every name, held out or not, and every template word is among GloVe's 40,000 most frequent words. The rarest is
+  `feline`, at 39,609.
+- `tests/test_caption.py` fails if two subjects share a name, if a name isn't plain lowercase words, or if a held-out
+  word appears in any caption the training names and templates can make.
+
+### Findings
+
+- **WordNet adds few training names for these subjects.** The right synset gives a usable one only for bicycle, car and
+  flower; in clock, fish, house and tree, it holds only the word itself. `kitty` and `residence` came from the
+  narrower terms.
+- **Most narrower terms are true of only some doodles.** A sedan is a car, but not every doodle of a car is a sedan, so
+  such words are held out rather than trained on.
+- **Broader terms are rarely specific enough.** Only `feline` and `dwelling` mostly name their own subject; the others
+  are shared with other subjects (`vehicle`, `building`, `plant`) or technical (`aquatic vertebrate`, `angiosperm`).
+- **A correct synonym can have an unrelated GloVe vector.** `cycle` is WordNet's synonym for a bicycle, but its vector
+  follows the word's more common meaning.
+- **The first letter decides the article for all but one of Quick, Draw!'s 345 labels**, `hourglass`. Another 28 don't
+  take "a" or "an" at all: 15 are plural (`scissors`), 10 can't be counted (`grass`) and 3 are landmarks
+  (`The Eiffel Tower`).
+
+### Decisions
+
+- **A name has to be true of every doodle of its subject** and mostly name that subject alone. A caption never adds a
+  description or a plural.
+- **Thirteen words are held out, across seven subjects.** `automobile`, `blossom`, `feline` and `dwelling` name the
+  subject itself. The rest are narrower, such as `salmon`, or related, such as `sunshine`: a drawing of the subject
+  still answers them. Bicycle, clock and star have none.
+- **`bike` stays in training**, as it is too close to `bicycle` to be a real test.
+- **A subject with no suitable synonym keeps its label alone.**
+- **Captions are sampled, not stored.** The dataset holds only each drawing's subject.
