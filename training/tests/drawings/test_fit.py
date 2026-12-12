@@ -1,7 +1,7 @@
 import pytest
 
-from drew_training.drawing import MAX_POINTS, MAX_STROKES
-from drew_training.fit import (
+from drew_training.drawings.drawing import MAX_POINTS, MAX_STROKES
+from drew_training.drawings.fit import (
     Rejected,
     drop_repeats,
     fit,

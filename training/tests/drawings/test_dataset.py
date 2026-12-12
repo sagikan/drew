@@ -3,8 +3,8 @@ import json
 import numpy as np
 import pytest
 
-from drew_training.codec import MAX_TOKENS, VOCAB_SIZE, decode, encode
-from drew_training.dataset import (
+from drew_training.drawings.codec import MAX_TOKENS, VOCAB_SIZE, decode, encode
+from drew_training.drawings.dataset import (
     INDEX_FILE,
     MAX_SUBJECTS,
     META_FILE,
@@ -19,8 +19,8 @@ from drew_training.dataset import (
     write_dataset,
     write_split,
 )
-from drew_training.drawing import GRID_SIZE, MAX_STROKES
-from drew_training.fit import fit
+from drew_training.drawings.drawing import GRID_SIZE, MAX_STROKES
+from drew_training.drawings.fit import fit
 
 CORNER = [[[0, 100, 100], [0, 0, 50]]]
 CORNER_AND_DOT = [[[0, 100, 100], [0, 0, 50]], [[50], [25]]]

@@ -161,11 +161,11 @@ Median / 95th / 99th percentile. Points are those of Google's simplified files.
 
 ### Setup
 
-`drew_training/fit.py` turns a doodle into a drawing on the 32×32 grid: it scales the doodle by one factor so its
-longer side spans the grid inside a margin, centers the shorter side, rounds every point to the nearest dot, drops
+`drew_training/drawings/fit.py` turns a doodle into a drawing on the 32×32 grid: it scales the doodle by one factor so
+its longer side spans the grid inside a margin, centers the shorter side, rounds every point to the nearest dot, drops
 repeated points, and simplifies each stroke with Ramer–Douglas–Peucker at grid scale. A doodle that breaks the API's
-limits afterwards is rejected with the rule it breaks, never cut. `drew_training/check.py` applies the rules of the
-API's `Drawing` (`backend/drew/drawer/base.py`), and a test fails if the two sets of limits ever differ.
+limits afterwards is rejected with the rule it breaks, never cut. `drew_training/drawings/check.py` applies the rules of
+the API's `Drawing` (`backend/drew/drawer/base.py`), and a test fails if the two sets of limits ever differ.
 
 `drew-data\fit_explore.py` fits every doodle of every subject, prints the counts below, and draws the same 25
 doodles as the exploration sheets on the dot grid, into `drew-data\runs\fit\` (`<subject>_m1_e0.75.png`). This run
@@ -225,7 +225,7 @@ No doodle has an empty stroke.
 
 ### Setup
 
-`drew_training/codec.py` turns a fitted drawing into a list of tokens and back. The vocabulary has 1,028 tokens
+`drew_training/drawings/codec.py` turns a fitted drawing into a list of tokens and back. The vocabulary has 1,028 tokens
 (`VOCAB_SIZE`, in `codec.py`):
 
 | Token | Id |
@@ -238,11 +238,11 @@ No doodle has an empty stroke.
 
 `encode` writes `START`, each stroke's points with `LIFT` between strokes, then `END`. `decode` reads the tokens back
 and rejects, with the rule broken, any sequence that is not `START`, one or more strokes of at least one point, then
-`END`: `PAD`, `START` or `END` inside, an empty stroke, the same point twice in a row within a stroke, an id outside
-the vocabulary, more than 64 strokes or more than 256 points in a stroke. `tests/test_codec.py` covers each rule.
+`END`: `PAD`, `START` or `END` inside, an empty stroke, the same point twice in a row within a stroke, an id outside the
+vocabulary, more than 64 strokes or more than 256 points in a stroke. `tests/drawings/test_codec.py` covers each rule.
 
-The grid size, the API's limits and the grid point and stroke types now live in `drew_training/drawing.py`, shared by
-`check.py`, `fit.py` and `codec.py`.
+The grid size, the API's limits and the grid point and stroke types now live in `drew_training/drawings/drawing.py`,
+shared by `check.py`, `fit.py` and `codec.py`.
 
 `drew-data\codec_check.py` fits every doodle of every subject, encodes and decodes each fitted drawing, and counts
 those that come back different or that `decode` rejects.
@@ -323,7 +323,7 @@ Tokens per drawing are median / 95th / 99th percentile.
 
 ### Setup
 
-`drew_training/dataset.py` keeps a doodle when it is recognized, `fit` accepts it and its tokens number at most
+`drew_training/drawings/dataset.py` keeps a doodle when it is recognized, `fit` accepts it and its tokens number at most
 `MAX_TOKENS` (128, in `codec.py`), and writes the kept sequences into one folder:
 
 | File | Holds |
@@ -374,7 +374,7 @@ back.
 
 ### Setup
 
-`assign_parts` in `drew_training/dataset.py` puts each drawing in a part by a hash of its Quick, Draw! `key_id`
+`assign_parts` in `drew_training/drawings/dataset.py` puts each drawing in a part by a hash of its Quick, Draw! `key_id`
 alone: the first 8 bytes of its BLAKE2b hash, as a fraction of 2⁶⁴, below 0.95 for train, below 0.975 for
 validation, and test above. `write_split` saves the parts as `split.npy` (one byte a drawing, in the index's order)
 next to the dataset; `load_split` returns each part's drawing numbers and refuses a split that doesn't cover the
@@ -417,9 +417,9 @@ per subject, and counts the `key_id`s that appear more than once.
 
 ### Setup
 
-`drew_training/caption.py` turns a subject into a caption: `sample_caption` picks one of the subject's names and one of
-seven templates at random, from a seeded generator, and `templatize` fills the template in. `add_article` puts "a" or
-"an" before a name by its first letter, unless `ARTICLE_EXCEPTIONS` (empty today) says otherwise.
+`drew_training/text/caption.py` turns a subject into a caption: `sample_caption` picks one of the subject's names and
+one of seven templates at random, from a seeded generator, and `templatize` fills the template in. `add_article` puts
+"a" or "an" before a name by its first letter, unless `ARTICLE_EXCEPTIONS` (empty today) says otherwise.
 
 The names are in two files with the same layout, subject → names, both next to the code:
 
@@ -474,8 +474,8 @@ The 15 training names and seven templates make 105 captions.
 - All 105 captions are grammatical.
 - Every name, held out or not, and every template word is among GloVe's 40,000 most frequent words. The rarest is
   `feline`, at 39,609.
-- `tests/test_caption.py` fails if two subjects share a name, if a name isn't plain lowercase words, or if a held-out
-  word appears in any caption the training names and templates can make.
+- `tests/text/test_caption.py` fails if two subjects share a name, if a name isn't plain lowercase words, or if a
+  held-out word appears in any caption the training names and templates can make.
 
 ### Findings
 

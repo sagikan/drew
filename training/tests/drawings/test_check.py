@@ -3,10 +3,10 @@ from pathlib import Path
 
 import pytest
 
-from drew_training.check import check, is_point
-from drew_training.drawing import GRID_SIZE, MAX_POINTS, MAX_STROKES
+from drew_training.drawings.check import check, is_point
+from drew_training.drawings.drawing import GRID_SIZE, MAX_POINTS, MAX_STROKES
 
-BACKEND_BASE = Path(__file__).parents[2] / "backend" / "drew" / "drawer" / "base.py"
+BACKEND_BASE = Path(__file__).parents[3] / "backend" / "drew" / "drawer" / "base.py"
 LINE_AND_DOT = [[(0, 0), (GRID_SIZE - 1, GRID_SIZE - 1)], [(3, 3)]]
 
 

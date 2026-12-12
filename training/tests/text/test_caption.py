@@ -5,8 +5,15 @@ from string import Formatter
 
 import pytest
 
-from drew_training import caption
-from drew_training.caption import ARTICLE_EXCEPTIONS, TEMPLATES, add_article, load_names, sample_caption, templatize
+from drew_training.text import caption
+from drew_training.text.caption import (
+    ARTICLE_EXCEPTIONS,
+    TEMPLATES,
+    add_article,
+    load_names,
+    sample_caption,
+    templatize,
+)
 
 PACKAGE = Path(caption.__file__).parent
 NAMES = load_names(PACKAGE / "names.toml")

@@ -1,7 +1,7 @@
 import pytest
 
-from drew_training.codec import Rejected, SpecialToken, decode, encode, get_point, get_point_id
-from drew_training.drawing import GRID_SIZE, MAX_POINTS, MAX_STROKES
+from drew_training.drawings.codec import Rejected, SpecialToken, decode, encode, get_point, get_point_id
+from drew_training.drawings.drawing import GRID_SIZE, MAX_POINTS, MAX_STROKES
 
 PAD, START, LIFT, END = SpecialToken.PAD, SpecialToken.START, SpecialToken.LIFT, SpecialToken.END
 FIRST_ID = len(SpecialToken)
