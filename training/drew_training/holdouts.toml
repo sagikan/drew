@@ -1,0 +1,8 @@
+[names]
+car = ["automobile", "sedan"]
+cat = ["feline", "kitten"]
+fish = ["salmon", "trout"]
+flower = ["blossom", "orchid"]
+house = ["dwelling", "cottage"]
+sun = ["sunshine"]
+tree = ["oak", "maple"]
