@@ -24,6 +24,7 @@ npm-debug.log*
 
 # Editor and operating system files
 .vscode/
+*.code-workspace
 .idea/
 .DS_Store
 Thumbs.db
