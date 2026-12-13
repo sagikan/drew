@@ -584,3 +584,98 @@ cat / kitten / house:
 
 - **Every word counts equally in the average.** The similarities are from before any training, and the template words
   come with every subject, so the MLP can learn to discount them.
+
+## Drawing transformer (2026-12-13)
+
+### Setup
+
+`Transformer` in `drew_training/model/transformer.py` is a decoder-only transformer. Its input is one sequence: the
+prompt's prefix of 4 vectors, then the drawing tokens from `START` on, each embedded and given a learned position
+vector. It returns logits over the 1,028 tokens at the drawing positions only, where the logits at a token predict the
+token after it.
+
+Shapes are per drawing, for `SMALL`; T is the number of drawing tokens read.
+
+```mermaid
+flowchart TB
+    prompt["Prompt word ids"] --> encoder["Encoder"]
+    encoder --> prefix["Prefix<br/>4 × 256"]
+    tokens["Drawing tokens<br/>START, points, LIFT, …<br/>T tokens"] --> embed["Token embedding<br/>1,028 × 256"]
+    prefix --> concat["Concatenate<br/>(4 + T) × 256"]
+    embed --> concat
+    concat --> addpos(("+"))
+    pos["Position vectors<br/>132 × 256"] --> addpos
+    addpos --> drop["Dropout"]
+    drop --> x0
+    subgraph blocks["Block × 6"]
+        direction TB
+        x0(("x")) --> ln1["LayerNorm"]
+        ln1 --> attn["Causal self-attention<br/>8 heads of 32"]
+        attn --> res1(("+"))
+        x0 --> res1
+        res1 --> ln2["LayerNorm"]
+        ln2 --> mlp["MLP<br/>256 → 1,024 → 256, GELU"]
+        mlp --> res2(("+"))
+        res1 --> res2
+    end
+    res2 --> norm["LayerNorm"]
+    norm --> slice["Drawing positions only<br/>T × 256"]
+    slice --> head["Head<br/>256 → 1,028"]
+    head --> logits["Logits<br/>T × 1,028"]
+    embed -. "same weight" .- head
+```
+
+| Part | Choice |
+|---|---|
+| Blocks | Pre-LN: LayerNorm, causal multi-head self-attention, residual; LayerNorm, MLP (d → 4d → d, GELU), residual |
+| Attention | Written out (not `scaled_dot_product_attention`), masked by a lower-triangular matrix over the whole sequence |
+| Positions | 132: the prefix's 4, plus `MAX_TOKENS` (128) |
+| Output | A final LayerNorm, then a linear layer whose weight is the token embedding's (tied) |
+| Biases | None, in the linear layers and in the LayerNorms |
+| Dropout | On the embeddings, the attention weights and each residual branch; 0 by default |
+| Initialization | Every linear and embedding weight from a normal distribution with standard deviation 0.02; LayerNorm scales at 1 |
+
+Two sizes are defined:
+
+| Size | Layers | Width | Heads | Formula 12·L·d² + 1028·d + P·d | Parameters |
+|---|---|---|---|---|---|
+| `SMALL` | 6 | 256 | 8 | 5,015,552 | 5,018,880 |
+| `MEDIUM` | 8 | 384 | 8 | 14,601,216 | 14,607,744 |
+
+### Checks
+
+`tests/model/test_transformer.py` checks each part's output shape, the mask by hand on 5 positions, and causality two
+ways: in attention, no position gets gradient from a later one; in the whole model, changing a token leaves the logits
+before it unchanged. It also checks that the prefix reaches every drawing position, that every parameter gets a
+gradient, that the head and the token embedding are one tensor, the parameter count against the formula, and the loss
+at initialization.
+
+Each of these was confirmed to fail with a fault put back in a copy of the code: no position vectors, no mask or a
+negated one, no tie, no slice before the head, PyTorch's default initialization, and the missing checks on the width,
+the prefix length and the sequence length.
+
+`drew-data\transformer_check.py` runs the untrained `SMALL` model and an untrained encoder on 64 drawings from the
+training part, each with a caption sampled from its subject's names, on the GPU:
+
+| Measure | Value |
+|---|---|
+| Longest sequence in the batch | 82 tokens |
+| Tokens predicted (padding left out) | 1,961 |
+| Loss at initialization | 6.984 |
+| Loss of a uniform guess, ln 1028 | 6.935 |
+
+### Findings
+
+- **The parameter count is 0.07% above the formula.** The 3,328 extra are the LayerNorm scales: 2 × 256 in each of the
+  6 blocks, plus 256 in the final LayerNorm. The formula counts no biases or norms.
+- **The untrained model guesses almost uniformly.** Its loss is 0.049 above ln 1028. That matches logits with a
+  standard deviation of about 0.02 × √256 ≈ 0.32, whose expected excess over a uniform guess is about 0.32² / 2 ≈ 0.05.
+- **The tie saves 263,168 parameters**, 5% of `SMALL`.
+
+### Decisions
+
+- **No biases anywhere.** The linear layers and LayerNorms have only weights.
+- **No padding mask.** Sequences are padded on the right, so the causal mask already keeps every real position from
+  reading the padding; padded targets are left out of the loss.
+- **`START` is an input token.** Its output predicts the first point; the prefix positions predict nothing and are
+  dropped before the head.
