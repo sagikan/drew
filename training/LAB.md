@@ -1105,3 +1105,153 @@ automobile, feline, flower and tree cells were rejected.
 ### Decisions
 
 - **The kept checkpoint is the last one**, step 283,005, also the lowest validation loss.
+
+## Sampling (2026-12-15)
+
+### Setup
+
+`drew_training/model/sampler.py` draws one token at a time and adjusts the model's logits before each draw:
+
+| Part | What it does |
+|---|---|
+| Grammar mask | A `Pen` per drawing (last token, length, strokes begun, points in the current stroke) gives the tokens allowed next: points after START or LIFT; a different point, LIFT or END after a point; END alone at the 128th token; no LIFT without room for a point and END after it, nor past 64 strokes; no point past 256 in a stroke |
+| Classifier-free guidance | Each prompt runs beside the empty prompt in one batch of twice the size, both rows taking the same drawing tokens; the logits become `l_u + w · (l_c − l_u)` |
+| Order | Guidance, then the mask, then temperature, then top-p (nucleus) sampling |
+
+The mask comes after guidance, as masking both sets of logits first computes −∞ − (−∞). Sampling runs in float32 with
+the models in eval mode. `tests/model/test_sampler.py` covers each part, and checks that every drawing an untrained
+model samples decodes.
+
+`drew-data\sample_check.py` loads the kept checkpoint (step 283,005). Each run samples 1,000 drawings, cycling through
+the first name of each of the 345 subjects, 250 prompts a batch, and decodes and checks each; draws 8 samples each of
+`cat`, `house`, `star` and `bicycle`; and draws the 29 prompts of the training sheets, with the same seed on every
+sheet. It ran twice:
+
+| Run | Settings | Sheets in `drew-data\runs\` |
+|---|---|---|
+| One setting at a time | Guidance 2.0, temperature 0.8 and top-p 0.9 (the defaults then), then a sheet per value of one setting, the others at those values | `sample_20261215-191823\` |
+| Combined (`--combined`) | Temperature 0.6 and top-p 0.8, the best single-setting sheets, together at guidance 2.0, 2.5 and 3.0 | `sample_20261215-193133\` |
+
+A second script timed one batch of 250 prompts at the settings of the first run, with the GPU synchronized around each
+timed call.
+
+### Counts
+
+| Guidance | Temperature | Top-p | Drawings that pass | Mean tokens, first names | Mean tokens, sheet | Different drawings of 8 | Time for 1,000 |
+|---|---|---|---|---|---|---|---|
+| 2.0 | 0.8 | 0.9 | 1,000 of 1,000 | 29.6 | 33.6 | 8 for each prompt | 143.9 s |
+| 2.0 | 0.6 | 0.8 | 1,000 of 1,000 | 33.0 | 37.2 | 8 for each prompt | 177.5 s |
+| 2.5 | 0.6 | 0.8 | 1,000 of 1,000 | 32.0 | 39.9 | 8 for each prompt | 64.6 s |
+| 3.0 | 0.6 | 0.8 | 1,000 of 1,000 | 32.2 | 37.8 | 8 for each prompt | 64.6 s |
+
+Mean tokens per sheet in the first run, one setting changed at a time from guidance 2.0, temperature 0.8 and top-p
+0.9 (33.6):
+
+| Setting | Values and mean tokens |
+|---|---|
+| Guidance | 1.0: 38.5 · 1.5: 32.0 · 2.0: 33.6 · 3.0: 32.7 |
+| Temperature | 0.6: 37.7 · 0.8: 33.6 · 1.0: 33.9 |
+| Top-p | 0.8: 33.9 · 0.9: 33.6 · 1.0: 32.2 |
+
+The first run's three sheets at its own settings (`guidance_2.0`, `temperature_0.8`, `top_p_0.9`) are identical.
+
+One batch of 250 prompts:
+
+| Part | Time | Share |
+|---|---|---|
+| Transformer, 127 steps | 25.7 s | 95% |
+| `allowed` | 0.3 s | 1% |
+| `advance` | 0.2 s | 1% |
+| Everything else | 0.9 s | 3% |
+| **Whole batch** | **27.1 s** | |
+
+The batch's longest drawing reached the 128-token limit, against a mean of 29.4 tokens.
+
+### Sheets
+
+The 8 samples of each variety prompt in the first run are all on-subject and differ in shape and detail: cat faces
+with ears, with or without eyes and whiskers; houses with and without a door; five-pointed stars drawn as an outline or
+as crossing lines; bicycles with two wheels, with or without spokes.
+
+One setting at a time, on the guidance 1.0, 2.0 and 3.0 and temperature 0.6 sheets:
+
+- **Guidance 1.0** draws most subjects, more loosely than 2.0: the oak and the dwelling are partial frames.
+- **Guidance 2.0 and 3.0** draw the clock with hands, the fish, the airplane, the jet and the umbrella cleanly. At 3.0
+  the star is a clean five-pointed star and the Eiffel Tower has crossbars.
+- **Temperature 0.6** draws the star, the fish, the airplane, the jet, the apple and the umbrella the most cleanly of
+  the four, and the dwelling as a castle with battlements.
+
+Combined, at temperature 0.6 and top-p 0.8:
+
+- **Guidance 2.0** draws the clock with two hands, the Eiffel Tower with crossbars, the dwelling as a castle, and the
+  dog with a body and legs. All 8 cats have eyes and whiskers, and the 8 stars vary from an outline to crossing lines.
+- **Guidance 2.5** is close to 2.0. The clock has one short hand and the salmon is an outline without stripes.
+- **Guidance 3.0** loses parts: the clock has no hands, the Eiffel Tower is a single line, and two of the 8 bicycles
+  have no frame. Its 8 stars are all drawn as crossing lines.
+
+On every sheet examined in both runs, **`feline` and `sunshine` are never drawn as a cat or a sun**: `feline` as a
+flower on a stem, a bird or a swan, and `sunshine` as a zigzag or scribble over a horizontal line. The other held-out
+words (`automobile`, `salmon`, `blossom`, `dwelling`, `oak`, `jet`, `puppy`) draw as their subjects on at least one
+sheet.
+
+### Findings
+
+- **Every sample is valid.** Against the earlier samples at temperature 1 with no mask, of which 16.6% repeated a
+  point and 0.1% broke another rule, all 4,000 pass.
+- **Guidance shortens drawings and makes them more recognizable, up to a point.** Going from 1.0 to 1.5 cuts the mean
+  from 38.5 to 32.0 tokens, the largest change of any setting; from 1.5 to 3.0 the mean stays within 32.0 to 33.6.
+  Combined with temperature 0.6 and top-p 0.8, drawings lose parts above guidance 2.0 and stars lose variety, on these
+  sheets of one sample per prompt.
+- **Lower temperature lengthens drawings**, from 33.6 tokens at 0.8 to 37.7 at 0.6, and adds detail.
+- **Top-p changes length little**: 32.2 to 33.9 tokens across 0.8 to 1.0.
+- **Temperature 0.6 and top-p 0.8 combine without losing variety**: every prompt gives 8 different drawings at every
+  guidance weight.
+- **The combined settings bring the length close to the data's**: 32.0 to 33.0 tokens for first names, against 31.5
+  in the data, 29.6 at guidance 2.0, temperature 0.8 and top-p 0.9, and 34.7 in the earlier samples at temperature 1.
+- **The transformer takes 95% of the sampling time.** Each step runs it over the whole sequence so far, for twice the
+  batch, and a batch runs until its longest drawing ends: 127 steps for a mean drawing of 29.4 tokens. The mask and
+  the pens, at 2%, are not a cost.
+- **The time for 1,000 drawings varies by almost three times between runs of the same size.** The first run of the
+  combined process was the slowest; the run times weren't broken down by part.
+- **Sampling on the GPU is reproducible**: the same seed and settings drew identical sheets.
+
+### Decisions
+
+- **The sampler's defaults are guidance 2.0, temperature 0.6 and top-p 0.8**, in place of 2.0, 0.8 and 0.9: the
+  combined sheets drew the most complete subjects at guidance 2.0, with the variety and the length of the data kept.
+
+## Key-value cache (2026-12-15)
+
+### Setup
+
+`drew_training/model/cache.py` keeps each attention layer's keys and values for the positions already computed.
+`Transformer.forward` takes the cache: the first call reads the prefix and START, and each later call reads only the
+newest token, at the next position, attending to every cached position. `sample` uses it when `Settings.cache` is on,
+the default. The tests compare cached and plain outputs of `Attention`, `Block` and `Transformer`, filled one position
+a step, two then two then one, and all at once.
+
+`drew-data\sample_check.py --cache`, on the kept checkpoint at guidance 2.0, temperature 0.6 and top-p 0.8:
+
+- draws the 29 sheet prompts, then runs those drawings and their empty-prompt rows through the transformer whole and
+  a token at a time with the cache, and compares the logits at every position;
+- draws 8 prompts each way untimed, then times 1,000 drawings of the subjects' first names without and with the cache,
+  in the same process.
+
+### Counts
+
+| Measure | Without the cache | With the cache |
+|---|---|---|
+| Time for 1,000 drawings | 71.4 s | 5.3 s |
+| Drawings that pass the checker | 1,000 of 1,000 | 1,000 of 1,000 |
+| Mean tokens | 33.0 | 33.0 |
+
+| Logits compared | Largest difference |
+|---|---|
+| Tiny untrained model, CPU, three ways of filling the cache | 6.0 × 10⁻⁸ |
+| Kept checkpoint, GPU, every position of the 29 sheet drawings | 4.6 × 10⁻⁵ |
+
+### Findings
+
+- **The cache gives the same logits within rounding**, 4.6 × 10⁻⁵ at most on the GPU, under the tolerance of 10⁻⁴.
+- **Sampling is 13.5 times faster with the cache.** Each step now runs the transformer on one position instead of the
+  whole sequence.
