@@ -679,3 +679,429 @@ training part, each with a caption sampled from its subject's names, on the GPU:
   reading the padding; padded targets are left out of the loss.
 - **`START` is an input token.** Its output predicts the first point; the prefix positions predict nothing and are
   dropped before the head.
+
+## Batches and the one-batch check (2026-12-14)
+
+### Setup
+
+`make_batch` in `drew-data\transformer_check.py` builds a batch from a list of drawing ids. For each drawing it samples
+a new caption from the subject's names, encodes it to word ids, and reads the drawing's tokens from the dataset. Prompts
+are padded with `PAD_ID` and drawings with `PAD`, each to the longest in the batch. At the rate `drop_caption`, a
+drawing gets an empty prompt in place of its caption; at a rate of 0 no random number is drawn, so captions match those
+of runs made before the option existed.
+
+The loss feeds the model `tokens[:, :-1]` and scores it against `tokens[:, 1:]`, with cross-entropy that ignores `PAD`.
+
+`drew-data\overfit_check.py` trains on one fixed batch of 32 training drawings, over and over: no caption dropout, no
+dropout, AdamW at a learning rate of 3e-4 with no weight decay, for 300 steps.
+
+### Checks
+
+`make_batch` on 64 training drawings, over 50 seeds:
+
+| Rate | Share of empty prompts | Prompt ids |
+|---|---|---|
+| 0 | 0.000 | 64 × 4 |
+| 1 | 1.000 | 64 × 0 |
+| 0.1 | 0.111 | 64 × 4 |
+
+The same seed gives the same batch. A batch whose prompts are all empty has no word positions at all, and the encoder
+gives every row its learned empty-prompt vector.
+
+The one-batch check:
+
+| Step | 1 | 25 | 50 | 75 | 100 | 150 | 200 | 300 |
+|---|---|---|---|---|---|---|---|---|
+| Loss | 6.973 | 4.557 | 2.284 | 0.773 | 0.270 | 0.094 | 0.056 | 0.030 |
+
+### Findings
+
+- **The model memorizes one batch in about 100 steps.** The loss falls below 0.3 by step 100 and to 0.03 by step 300,
+  with no plateau above zero.
+- **Padding adds nothing to a prompt's average.** Row 0 of the word vectors, `PAD_ID`, is all zeros and frozen, so the
+  sum over a padded prompt equals the sum over its words; the average divides by the count of real words.
+- **The encoder has to run inside the training loop.** Run once before it, its output carries a graph that the second
+  backward pass can't reuse, and its weights would never learn.
+
+### Decisions
+
+- **The loss masks padding with `ignore_index`**, not a separate mask tensor. `END` is a target, so the model learns
+  where to stop.
+- **The optimizer trains the encoder and the transformer together**: every parameter of both that requires a gradient,
+  which leaves out the frozen word vectors.
+
+## First training run (2026-12-14)
+
+### Setup
+
+`drew-data\train_10.py` trains the encoder and the `SMALL` transformer together on the GPU, on the 10 subjects:
+
+| Setting | Value |
+|---|---|
+| Training drawings | 3,000 per subject, 30,000 in all, sampled with seed 0 from the training part |
+| Batches | 128 drawings, reshuffled each epoch: about 234 steps an epoch, so 10,000 steps make about 43 epochs |
+| Optimizer | AdamW, betas (0.9, 0.95); weight decay 0.1 on the 2-D parameters (5,303,296 values), none on the rest (4,708) |
+| Learning rate | Linear from 0 to 3e-4 over 1,000 steps, then cosine down to 3e-5 at step 10,000 |
+| Gradient clipping | Norm 1.0 |
+| Dropout | 0.1 in the transformer |
+| Caption dropout | 0.1: an empty prompt in place of the caption |
+| Validation | 20 fixed batches of 128 from the validation part, captions seeded and never dropped, every 500 steps |
+| Sheets | 20 prompts, 2 per subject, one drawing each, sampled at temperature 1 with a fixed seed, every 500 steps |
+| Checkpoint | Models, optimizer, schedule, step and settings, kept at the lowest validation loss |
+
+This run left five training names out of its captions: `bike`, `auto`, `kitty`, `bloom` and `residence`. Its captions
+used the 10 labels alone, and the sheets used those five names as each subject's second prompt, in place of the words
+in `holdouts.toml`.
+
+The 10,000 steps took 19 minutes.
+
+### Losses
+
+The training loss is the average of the 25 steps before each step shown, with dropout and caption dropout on; the
+validation loss has both off.
+
+| Step | Training loss | Validation loss | Gradient norm | Learning rate |
+|---|---|---|---|---|
+| 500 | 5.134 | 5.061 | 0.77 | 1.50e-4 |
+| 1,000 | 4.508 | 4.455 | 1.06 | 3.00e-4 |
+| 2,000 | 4.152 | 4.117 | 1.01 | 2.92e-4 |
+| 3,000 | 3.991 | 3.993 | 0.99 | 2.68e-4 |
+| 4,000 | 3.866 | 3.938 | 1.09 | 2.33e-4 |
+| 5,000 | 3.768 | 3.909 | 1.13 | 1.88e-4 |
+| 6,000 | 3.686 | 3.896 | 1.26 | 1.42e-4 |
+| **6,500** | 3.641 | **3.891** | 1.29 | 1.19e-4 |
+| 7,000 | 3.624 | 3.894 | 1.33 | 9.75e-5 |
+| 8,000 | 3.526 | 3.906 | 1.50 | 6.16e-5 |
+| 9,000 | 3.496 | 3.915 | 1.58 | 3.81e-5 |
+| 10,000 | 3.483 | 3.924 | 1.62 | 3.00e-5 |
+
+### Sheets
+
+At the lowest validation loss, step 6,500:
+
+| Result | Prompts |
+|---|---|
+| The subject, recognizably | `bicycle` (two wheels), `drawing of a bike`, `car`, `cat` (ears, whiskers), `drawing of a kitty`, `fish`, `drawing of a fish`, `flower`, `house`, `drawing of a residence`, `drawing of a sun` (rays), `tree` |
+| Weak | `clock` (no dial), `star` and `drawing of a star` (crossing lines, no points), `sun` (a partial ring) |
+| Rejected | `drawing of an auto`, `drawing of a clock`, `drawing of a bloom`, `drawing of a tree` |
+
+Five of 20 were rejected at step 1,000, four at step 6,500 and five at step 10,000, every one for repeating a point.
+
+### Findings
+
+- **The two losses fell together until step 3,000**, where both were 3.99. After that the validation loss flattened,
+  reached its lowest, 3.891, at step 6,500, and rose to 3.924 by step 10,000, while the training loss kept falling to
+  3.48. With dropout on during training, the real gap is wider than the table shows.
+- **A loss of 3.89 is a perplexity of about 49** (e^3.89): at each step the model spreads its guess over about 49 of the
+  1,028 tokens.
+- **The gradient norm rose from 0.77 to 1.62**, so clipping was active from about step 1,000 on. The loss had no spikes
+  and no `nan`.
+- **Every rejected sample repeated a point.** No training drawing does: fitting removes repeats. Sampling at
+  temperature 1 still picks such low-probability tokens.
+- **Clocks and stars are the weakest subjects.** The other eight drew recognizably from at least one prompt.
+- **Names the run never trained on behaved unevenly.** `bike`, `kitty` and `residence` drew their subjects. `auto` drew
+  a bicycle at step 10,000 and was rejected at step 6,500; `bloom` was rejected at both. Each is one sample.
+- **Several cells are identical from step 6,500 to step 10,000** (`house`, `tree`, a fish, `flower`). The sheets
+  sample with a fixed seed, and the late updates, at a low learning rate, rarely change which token a draw picks.
+
+### Decisions
+
+- **Training captions use every name in `names.toml`**, and held-out words come from `holdouts.toml` alone.
+- **The sheets pair each subject's label, as "drawing of a …", with its first held-out word**: `automobile`, `feline`,
+  `salmon`, `blossom`, `dwelling`, `sunshine` and `oak`. Bicycle, clock and star have none, and use `bike`, `clock` and
+  `star`.
+- **The kept checkpoint is the one at the lowest validation loss**, step 6,500.
+- **Each run writes to its own folder**, named by its start time and its drawings per subject, and never reuses one.
+
+## Training on every drawing (2026-12-14)
+
+### Setup
+
+The same script, model and settings as the first run, with three differences:
+
+| Setting | Value |
+|---|---|
+| Training drawings | All 1,237,049 of the training part: 9,664 steps an epoch, so 30,000 steps make about 3.1 epochs |
+| Steps | 30,000, with the cosine decay reaching 3e-5 at step 30,000 |
+| Names | Every name in `names.toml` in the captions; the sheets pair each label with its first held-out word |
+
+The validation batches are the same 20 as in the first run, so the two runs' validation losses compare directly. The
+run trained in float32 and took 58 minutes.
+
+### Losses
+
+| Step | Training loss | Validation loss | Gradient norm | Learning rate |
+|---|---|---|---|---|
+| 500 | 5.139 | 5.061 | 0.78 | 1.50e-4 |
+| 1,000 | 4.532 | 4.452 | 1.11 | 3.00e-4 |
+| 3,000 | 4.072 | 3.965 | 0.90 | 2.97e-4 |
+| 5,000 | 3.927 | 3.825 | 0.86 | 2.88e-4 |
+| 10,000 | 3.754 | 3.683 | 0.86 | 2.41e-4 |
+| 15,000 | 3.676 | 3.611 | 0.87 | 1.72e-4 |
+| 20,000 | 3.624 | 3.564 | 0.91 | 1.02e-4 |
+| 25,000 | 3.609 | 3.535 | 0.98 | 4.93e-5 |
+| **30,000** | 3.589 | **3.520** | 1.00 | 3.00e-5 |
+
+### Sheets
+
+By step 30,000 every subject but star drew recognizably from at least one of its two prompts: bicycles with
+frames, cars with wheels, cats with whiskers, clocks with hands and tick marks, suns with rays, trees with a crown on a
+trunk. Five of 20 were rejected at step 10,000 and three at step 30,000, every one for repeating a point.
+
+### Findings
+
+- **The validation loss fell through the whole run**, to 3.520 at the last step, 0.371 below the first run's lowest.
+  That is a perplexity of about 34 (e^3.52), against about 49. It was still falling at the end, by 0.007 over the last
+  2,500 steps, with the learning rate at its floor.
+- **No overfitting.** The validation loss stayed below the training loss at every step; the training loss is
+  measured with dropout and caption dropout on.
+- **The gradient norm stayed between 0.78 and 1.11**, against a rise to 1.62 in the first run, where the model was
+  memorizing a small set.
+- **Six of the seven held-out words drew their subject at step 30,000**: `automobile`, `feline`, `salmon`, `blossom`,
+  `sunshine` and `oak`. `dwelling` was rejected at both steps shown. Each is one sample.
+- **Clocks improved the most**: hands and tick marks, against shapes without a dial in the first run.
+- **Stars remain the weakest subject**, crossing lines at both steps and from both prompts.
+
+### Decisions
+
+- **The kept checkpoint is the last one**, step 30,000, also the lowest validation loss.
+
+## Training speed (2026-12-14)
+
+### Setup
+
+`drew-data\speed_check.py` runs the same 120 training batches of 128 drawings twice, from the same seeded weights: once
+in float32, once with the forward pass and the loss under `torch.autocast` in bfloat16. It times 100 steps after 20
+untimed ones, splitting each into building the batch (CPU) and training on it (GPU, synchronized before the timer
+stops). It then profiles 50 calls of `make_batch`. The GPU is an AMD Radeon RX 9070 XT, which PyTorch reports as
+supporting bfloat16.
+
+### Counts
+
+| Measure | float32 | bfloat16 |
+|---|---|---|
+| Building the batch | 2.1 ms | 1.9 ms |
+| Training on it | 114.4 ms | 24.4 ms |
+| Whole step | 116.5 ms | 26.2 ms |
+| Tokens a second | 35,218 | 156,397 |
+| Padding in the batches | 64% | 64% |
+| Loss at the first and last step | 6.983, 5.573 | 6.981, 5.580 |
+
+`make_batch` takes 2.6 ms a batch under the profiler. No function dominates: `pad_sequence` takes 17% of it, and the
+rest is spread over creating tensors, reading the memmap and tokenizing captions.
+
+### Findings
+
+- **The GPU sets the pace, not the data.** Building a batch is 2% of a float32 step.
+- **bfloat16 makes a step 4.4 times faster** with the same losses: 0.002 apart at the first step, 0.007 after 120.
+- **The float32 step matches the runs.** 116.5 ms against the 0.116 s a step of the run on every drawing.
+- **Two thirds of each batch is padding.** Drawings average about 31 tokens, and each batch is padded to its longest,
+  so 64% of the positions the GPU computes are left out of the loss.
+
+### Decisions
+
+- **Training steps run under bfloat16 autocast.** Validation and sheets stay in float32, so validation losses compare
+  with the float32 runs. The checkpoint's settings record the precision.
+- **Batches are built in the training loop**, with no worker processes.
+
+## Names for every subject (2026-12-14)
+
+### Setup
+
+`names.toml` and `holdouts.toml` now cover all 345 Quick, Draw! subjects, with the same rules and the same candidate
+search as the first 10: each subject's noun synsets in WordNet, their synonyms, the narrower terms two levels down and
+the broader terms three levels up, and the nearest words in GloVe, each compared with the subject's label by the cosine
+similarity of their `glove.6B.100d.txt` vectors. Every kept name was then compared with all 345 labels, to see which
+label it lands closest to. The 10 earlier subjects keep their names and held-out words unchanged.
+
+### Counts
+
+| Measure | Count |
+|---|---|
+| Training names | 429, on 345 subjects |
+| Subjects with a name beyond their label | 78, with 84 extra names |
+| Held-out words | 95, on 81 subjects |
+| Label words past GloVe's 40,000 most common | 32, the rarest `squiggle` (rank 162,756) |
+
+### Labels
+
+The first name is the label as a caption writes it: lowercase, a leading "The" dropped (`eiffel tower`), and hyphens as
+spaces (`t shirt`, `teddy bear`). Six labels are joined words that GloVe lacks or knows only rarely, so their first
+name splits them:
+
+| Label | First name | The joined word in GloVe |
+|---|---|---|
+| bottlecap | bottle cap | Missing |
+| bowtie | bow tie | Rank 149,780 |
+| firetruck | fire truck | Rank 127,579 |
+| rollerskates | roller skates | Rank 395,362 |
+| streetlight | street light | Rank 124,131 |
+| waterslide | water slide | Rank 188,066 |
+
+`see saw` is the opposite case: its two words are the verbs "see" and "saw", and `saw` is another subject's label, so
+its name is the joined `seesaw` (rank 49,174).
+
+### Names
+
+The names are in `names.toml` and `holdouts.toml`, and aren't repeated here. Typical extra training names are
+spelling variants (`ax`, `doughnut`, `mustache`), the short form (`plane`, `tv`, `rhino`, `puck`) and plain
+synonyms (`sofa`, `prison`, `trousers`, `twister`). Held-out words are the subject itself under a rarer word
+(`knapsack`, `penitentiary`, `typhoon`), or a narrower or related kind that a drawing of the subject still answers
+(`puppy`, `kayak`, `alligator`, `cheeseburger`).
+
+### Names left out
+
+| Name | Subject | Why |
+|---|---|---|
+| alarm | alarm clock | Names a fire alarm or the sound as much as the clock |
+| balloon | hot air balloon | Mostly a party balloon |
+| phone | telephone | Names a cell phone as much as a desk telephone |
+| gun | rifle | Mostly names a pistol |
+| bat | baseball bat | Another subject's label |
+| plant | house plant | Mostly a factory or plants in general |
+| palm | palm tree | Also the palm of a hand |
+| glass | wine glass | Mostly the material |
+| football | soccer ball | Names an American football too; held out instead |
+| chest of drawers | dresser | "chest" is mostly the body part (similarity 0.34, nearest label `hand`) |
+| cushion | pillow | A different object (similarity 0.31) |
+| mic | microphone | Its vector is unrelated (0.26, nearest label `blueberry`) |
+| wrist watch | wristwatch | Its average lands on `hand` (0.68) |
+| teeter totter | see saw | `totter` is past GloVe rank 130,000 |
+| hotdog, houseplant, lightbulb, paperclip and six more | | Rare joined words (past rank 98,000) with vectors unrelated to their subject |
+
+27 held-out candidates were dropped for a similarity to their label under 0.35 or a rank past 100,000, such as
+`cherub`, `bumblebee` and `teacup`.
+
+### Checks
+
+- `tests/text/test_caption.py` passes against the new files: no name is shared by two subjects, every name is plain
+  lowercase words, every held-out subject has training names, and no held-out word appears in any training caption.
+- `drew-data\vocab_prepare_345.py` writes the vocabulary to `processed\vocab_345`: 40,060 words, holding all 547
+  caption words. Its first 40,000 words and vectors are those of `processed\vocab`, so every word keeps its id; the 60
+  added are rarer label and held-out words such as `giraffe` and `squiggle`.
+
+### Findings
+
+- **A label's own vector is sometimes the problem, not its synonym's.** `shrub` scores 0.07 against `bush`, whose
+  vector follows the president; `minivan` scores 0.24 against `van`, whose vector follows the Dutch "van"; `watch`
+  scores 0.10 against `wristwatch` and lands nearest `saw`, as both follow verbs. These names stay: they name their
+  subject in plain usage, and training ties them to it.
+- **Many synonyms land nearest another subject**: `tub` on `hot tub`, `sea` on `sea turtle`, `burger` on `pizza`,
+  `skillet` on `oven`, `squad car` on `car`. The label each one names is still the one it trains with.
+- **Held-out words are often closer to a neighboring subject than to their own.** Of the 95, 31 land nearest another
+  label, such as `football` on `basketball` (0.86, against 0.80 for `soccer ball`), `dagger` on `sword` and `lamb` on
+  `steak`. Those are the hardest tests of whether the encoder generalizes.
+- **The first letter gives the wrong article for 37 training names**: `hourglass` takes "an" and `ufo` "a", four
+  landmarks take "the" (`eiffel tower`), and 31 plurals and nouns that can't be counted take none (`scissors`,
+  `grass`).
+
+### Decisions
+
+- **A name is kept when it names the subject in plain usage**, even if its GloVe vector follows another meaning, as
+  long as no other subject shares that meaning (`watch`, `shrub`, `minivan`). A name that names another subject as
+  well is left out (`phone`, `alarm`, `balloon`).
+- **A held-out word must be placeable from its vector**: similarity to its label of at least 0.35 and rank within
+  100,000.
+- **Labels made of joined words that GloVe lacks are split**, and the split form is the subject's first name.
+- **`ARTICLE_EXCEPTIONS` lists 45 names**: those 37 and 8 held-out words (`jeans`, `sunshine`). An empty article
+  leaves the name bare ("drawing of scissors"). A test fails if an exception names a word in neither names file.
+
+## Dataset of every subject (2026-12-14)
+
+### Setup
+
+All 345 Quick, Draw! subjects, 24.0 GB of simplified `.ndjson`, went through the same fitting, tokenizing and split as
+the 10-subject dataset, by `drew-data\tokens_prepare_345.py` into `processed\tokens_345`. The subject field of the
+index is now 16 bits wide (`MAX_SUBJECTS` 65,536); datasets written with the 8-bit field still load.
+
+### Counts
+
+| Measure | Value |
+|---|---|
+| Doodles read | 50,426,266 |
+| Kept | 46,069,400 (91.4%) |
+| Left out: not recognized by the game | 4,289,450 |
+| Left out: over 128 tokens | 65,923 |
+| Left out: rejected by fit | 1,493 |
+| Tokens | 1,451,059,856 (2.9 GB) |
+| Train, validation, test | 43,764,226, 1,152,081, 1,153,093 |
+| Training drawings per subject | 88,162 (panda) to 307,669, median 115,919 |
+| Tokens per drawing | Mean 31.5, median 28, 99th percentile 86 |
+| Batch of 128, longest drawing | 96.7 on average, against 87.9 for the 10 subjects: 67% padding, against 63% |
+
+### Findings
+
+- **The game's own rejections dominate.** Most subjects lose about 22,000 doodles the game didn't recognize; fitting
+  rejects 1,493 in all.
+- **Few subjects run long.** `blackberry` loses 9.0% of its doodles to the 128-token limit (dense dots), `camouflage`
+  4.4%, and no other subject more than 2.2%. `blackberry` keeps the smallest share, 79.7%.
+- **Every subject has well over 35,000 training drawings**, so a cap of 35,000 a subject trains on 12,075,000
+  drawings, 94,335 batches of 128 an epoch.
+
+## Training on every subject (2026-12-15)
+
+### Setup
+
+`drew-data\train_345.py` trains the same `SMALL` model on `processed\tokens_345`, with the vocabulary of
+`processed\vocab_345` and every name in `names.toml`:
+
+| Setting | Value |
+|---|---|
+| Training drawings | At most 35,000 a subject, sampled with seed 0: 12,075,000, as every subject has more |
+| Steps | 3 epochs of 94,335 batches of 128: 283,005 |
+| Optimizer, schedule, dropout | As before: AdamW, warmup over 1,000 steps to 3e-4, cosine down to 3e-5, clipping at 1.0, dropout 0.1, caption dropout 0.1 |
+| Precision | bfloat16 autocast for training steps; validation and sheets in float32 |
+| Validation | 50 fixed batches of 128 from the validation part of all 345 subjects, every 2,500 steps |
+| Sheets | 29 prompts, one drawing each: the 10 first subjects with their first held-out words, and 10 new subjects (airplane, apple, butterfly, dog, guitar, hot air balloon, ladder, snowman, The Eiffel Tower, umbrella) with theirs (`jet`, `puppy`) |
+
+The run took 2 hours 16 minutes.
+
+### Losses
+
+The training loss is the average of the 250 steps before each step shown.
+
+| Step | Training loss | Validation loss | Gradient norm | Learning rate |
+|---|---|---|---|---|
+| 2,500 | 4.530 | 4.418 | 0.94 | 3.00e-4 |
+| 10,000 | 4.094 | 3.999 | 0.92 | 2.99e-4 |
+| 50,000 | 3.848 | 3.758 | 0.92 | 2.80e-4 |
+| 95,000 | 3.795 | 3.704 | 1.07 | 2.33e-4 |
+| 150,000 | 3.744 | 3.657 | 1.27 | 1.53e-4 |
+| 190,000 | 3.710 | 3.622 | 1.49 | 9.62e-5 |
+| 250,000 | 3.674 | 3.584 | 1.78 | 3.90e-5 |
+| **283,005** | 3.674 | **3.573** | 1.94 | 3.00e-5 |
+
+### Samples
+
+Beyond the sheets, the kept checkpoint drew 4 samples at temperature 1 for each subject's first name (1,380) and for
+each held-out word (380):
+
+| Prompts | Decoded | Rejected: a repeated point | Rejected: other rules | Mean tokens |
+|---|---|---|---|---|
+| First names | 83.3% | 16.6% | 0.1% | 34.7 |
+| Held-out words | 80.8% | 17.6% | 1.6% | 39.3 |
+
+No prompt had all 4 of its samples rejected. The sheets rejected 6 of 29 cells on average, from step 2,500 to the end,
+with no trend.
+
+At step 283,005, the sheet drew recognizably: a cat's head with ears, a clock's dial with tick marks, two fish, a house
+with a door, a five-pointed star, a dog's face with ears, a puppy, an apple, a butterfly, an airplane, a hot air
+balloon, a snowman and the Eiffel Tower. The sun, the oak and the umbrella were loose lines, and the bicycle, car,
+automobile, feline, flower and tree cells were rejected.
+
+### Findings
+
+- **The validation loss fell through the whole run**, to 3.573 at the last step, but slowly at the end: by 0.003 over
+  the last 5,000 steps. It isn't comparable with the 10-subject runs, whose validation set held 10 subjects.
+- **No overfitting.** The validation loss stayed 0.08 to 0.10 below the training loss from step 50,000 on, and the
+  epoch boundaries left no mark on either loss, though each epoch repeats the same 12 million drawings.
+- **The gradient norm rose steadily**, from 0.92 at step 50,000 to 1.94 at the end, so clipping was active for the
+  second half. Unlike the first run, the validation loss kept falling while it rose.
+- **About one sample in six repeats a point.** Training drawings never do, so this is sampling at temperature 1
+  picking low-probability tokens, about once in 200 tokens. It is the only common way samples fail.
+- **Samples run slightly long**: 34.7 tokens for first names against 31.5 in the data, and 39.3 for held-out words.
+- **Stars now draw**: five points at step 283,005, against crossing lines in the 10-subject runs.
+
+### Decisions
+
+- **The kept checkpoint is the last one**, step 283,005, also the lowest validation loss.
