@@ -65,6 +65,11 @@ class TestAddArticle:
 
         assert add_article(name) == f"{article} {name}"
 
+    def test_leaves_a_name_bare_when_its_exception_is_empty(self, monkeypatch):
+        monkeypatch.setitem(ARTICLE_EXCEPTIONS, "scissors", "")
+
+        assert add_article("scissors") == "scissors"
+
 
 class TestTemplatize:
     @pytest.mark.parametrize(
@@ -109,6 +114,11 @@ class TestNamesFiles:
         names = flatten(NAMES) + flatten(HOLDOUTS)
 
         assert sorted(set(names)) == sorted(names)
+
+    def test_list_article_exceptions_only_for_their_names(self):
+        names = set(flatten(NAMES) + flatten(HOLDOUTS))
+
+        assert sorted(ARTICLE_EXCEPTIONS.keys() - names) == []
 
     def test_hold_out_words_only_for_subjects_with_training_names(self):
         assert HOLDOUTS.keys() <= NAMES.keys()

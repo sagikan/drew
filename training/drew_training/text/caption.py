@@ -11,12 +11,60 @@ TEMPLATES: tuple[str, ...] = (
     "sketch {a_name}",
     "{name} please",
 )
-ARTICLE_EXCEPTIONS: dict[str, str] = {}
+ARTICLE_EXCEPTIONS: dict[str, str] = {
+    "animal migration": "",
+    "asparagus": "",
+    "binoculars": "",
+    "bread": "",
+    "broccoli": "",
+    "camouflage": "",
+    "drizzle": "",
+    "drums": "",
+    "earphones": "",
+    "eiffel tower": "the",
+    "eyeglasses": "",
+    "flip flops": "",
+    "gelato": "",
+    "glasses": "",
+    "grapes": "",
+    "grass": "",
+    "great wall": "the",
+    "great wall of china": "the",
+    "headphones": "",
+    "hourglass": "an",
+    "ice cream": "",
+    "jeans": "",
+    "lightning": "",
+    "matches": "",
+    "migration": "",
+    "mona lisa": "the",
+    "pants": "",
+    "peas": "",
+    "pliers": "",
+    "rain": "",
+    "rainfall": "",
+    "roller skates": "",
+    "scissors": "",
+    "shears": "",
+    "shorts": "",
+    "slacks": "",
+    "spectacles": "",
+    "stairs": "",
+    "stitches": "",
+    "sunglasses": "",
+    "sunshine": "",
+    "trousers": "",
+    "ufo": "a",
+    "underwear": "",
+    "yoga": "",
+}
 
 
 def add_article(name: str) -> str:
-    """Returns a name with "a" or "an" before it"""
+    """Returns a name with "a" or "an" before it by its first letter, unless ARTICLE_EXCEPTIONS gives another or none"""
     article = ARTICLE_EXCEPTIONS.get(name, "an" if name[0] in "aeiou" else "a")
+    if not article:
+        return name
 
     return f"{article} {name}"
 
