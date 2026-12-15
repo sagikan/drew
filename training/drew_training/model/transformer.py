@@ -6,6 +6,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from ..drawings.codec import MAX_TOKENS, VOCAB_SIZE
+from .cache import KVCache
 from .encoder import PREFIX_LENGTH
 
 INIT_STD = 0.02
@@ -59,12 +60,15 @@ class Attention(nn.Module):
         self.attn_drop = nn.Dropout(config.dropout)
         self.resid_drop = nn.Dropout(config.dropout)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, cache: KVCache | None = None, layer: int = 0, offset: int = 0) -> torch.Tensor:
         """Returns the attention output for x, both shaped (batch size, positions, width)"""
         B, S, d = x.shape
         q, k, v = (y.view(B, S, self.h, self.d_h).transpose(1, 2) for y in self.qkv(x).chunk(3, dim=-1))
+        if cache is not None:
+            k, v = cache.append(layer, k, v)
         # (Q @ K^T) / sqrt(d // h) with -inf wherever mask is False (for softmax)
-        scores = ((q @ k.transpose(-2, -1)) / sqrt(self.d_h)).masked_fill(~self.mask[:S, :S], float("-inf"))
+        scores = (q @ k.transpose(-2, -1)) / sqrt(self.d_h)
+        scores.masked_fill_(~self.mask[offset : offset + S, : offset + S], float("-inf"))
         # Softmax normalization of query-key compatibility with dropout regularization
         weights = self.attn_drop(F.softmax(scores, dim=-1))
         # Multiplication of weights by V to get weighted values, then transpose back + heads merge
@@ -103,9 +107,9 @@ class Block(nn.Module):
         self.norm2 = nn.LayerNorm(d, bias=False)
         self.mlp = MLP(config)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, cache: KVCache | None = None, layer: int = 0, offset: int = 0) -> torch.Tensor:
         """Returns the block output for x, both shaped (batch size, positions, width)"""
-        x = x + self.attention(self.norm1(x))
+        x = x + self.attention(self.norm1(x), cache, layer, offset)
 
         return x + self.mlp(self.norm2(x))
 
@@ -137,24 +141,31 @@ class Transformer(nn.Module):
         elif isinstance(module, nn.Embedding):
             nn.init.normal_(module.weight, std=INIT_STD)
 
-    def forward(self, prefix: torch.Tensor, tokens: torch.Tensor) -> torch.Tensor:
-        """Returns the logits of the token after each drawing token, shaped (batch size, tokens, vocabulary size)"""
-        K = self.config.prefix_length
-        if prefix.shape[1] != K:
-            raise ValueError(f"Lengths of configured ({K}) and given ({prefix.shape[1]}) prefixes don't match.")
-        T = tokens.shape[1]
-        S = K + T
-        if self.config.positions < S:
-            raise ValueError(f"Sequence of length {S} exceeds max positions count ({self.config.positions}).")
+    def forward(self, prefix: torch.Tensor | None, tokens: torch.Tensor, cache: KVCache | None = None) -> torch.Tensor:
+        """Returns the logits after each given drawing token; with a cache, only the first call takes the prefix"""
+        offset = cache.length if cache is not None else 0
 
-        # Concatenation of the prefix and the embedded drawing tokens, plus each position's vector
-        out = torch.cat((prefix, self.tokens(tokens)), dim=1) + self.positions(torch.arange(S, device=tokens.device))
+        S = tokens.shape[1]
+        if prefix is not None:
+            K = self.config.prefix_length
+            if prefix.shape[1] != K:
+                raise ValueError(f"Lengths of configured ({K}) and given ({prefix.shape[1]}) prefixes don't match.")
+            S += K
+        if self.config.positions < offset + S:
+            raise ValueError(f"Sequence of length {offset + S} exceeds max positions count ({self.config.positions}).")
+
+        # Concatenation of the prefix, if given, and the embedded drawing tokens, plus each position's vector
+        out = (
+            torch.cat((prefix, self.tokens(tokens)), dim=1) if prefix is not None else self.tokens(tokens)
+        ) + self.positions(torch.arange(offset, offset + S, device=tokens.device))
         # Dropout regularization on the embeddings
         out = self.drop(out)
         # Application of all transformer blocks, sequentially
-        for block in self.blocks:
-            out = block(out)
+        for layer, block in enumerate(self.blocks):
+            out = block(out, cache, layer, offset)
         # Layer normalization + slice to drawing tokens only (prefix positions don't predict)
-        out = self.norm(out)[:, K:]
+        out = self.norm(out)
+        if prefix is not None:
+            out = out[:, K:]
 
         return self.head(out)

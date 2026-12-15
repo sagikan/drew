@@ -5,6 +5,7 @@ import torch
 from torch.nn import functional as F
 
 from drew_training.drawings.codec import VOCAB_SIZE, SpecialToken
+from drew_training.model.cache import KVCache
 from drew_training.model.transformer import (
     MEDIUM,
     MLP,
@@ -20,6 +21,8 @@ from drew_training.model.transformer import (
 TINY = Config(layers=2, width=16, heads=4, prefix_length=2, max_tokens=8)
 BATCH = 3
 LENGTH = 5
+# How a sequence of LENGTH positions is split across the calls that fill a cache
+CHUNKS = {"one a step": (1, 1, 1, 1, 1), "several after the first": (2, 2, 1), "all at once": (5,)}
 
 
 @pytest.fixture(autouse=True)
@@ -45,6 +48,18 @@ def make_inputs(length: int = LENGTH) -> tuple[torch.Tensor, torch.Tensor]:
     tokens = torch.randint(len(SpecialToken), VOCAB_SIZE, (BATCH, length))
 
     return prefix, tokens
+
+
+def in_chunks(run, x: torch.Tensor, chunks: tuple[int, ...]) -> torch.Tensor:
+    """Runs x through run a chunk of positions at a time with one cache, and joins the outputs"""
+    cache = KVCache(TINY.layers)
+    outputs = []
+    start = 0
+    for count in chunks:
+        outputs.append(run(x[:, start : start + count], cache, start))
+        start += count
+
+    return torch.cat(outputs, dim=1)
 
 
 class TestCausalMask:
@@ -86,6 +101,16 @@ class TestAttention:
         assert (reach[position + 1 :] == 0).all()
         assert (reach[: position + 1] > 0).all()
 
+    @pytest.mark.parametrize("chunks", CHUNKS.values(), ids=CHUNKS.keys())
+    def test_gives_the_same_output_with_a_cache(self, chunks):
+        attention = Attention(TINY)
+        x = make_vectors()
+        with torch.no_grad():
+            plain = attention(x)
+            cached = in_chunks(lambda part, cache, offset: attention(part, cache, 0, offset), x, chunks)
+
+        assert torch.allclose(cached, plain, atol=1e-6)
+
     def test_refuses_a_width_its_heads_dont_divide(self):
         config = Config(layers=1, width=10, heads=4)
 
@@ -105,6 +130,16 @@ class TestBlock:
         x = make_vectors()
 
         assert Block(TINY)(x).shape == x.shape
+
+    @pytest.mark.parametrize("chunks", CHUNKS.values(), ids=CHUNKS.keys())
+    def test_gives_the_same_output_with_a_cache(self, chunks):
+        block = Block(TINY).eval()
+        x = make_vectors()
+        with torch.no_grad():
+            plain = block(x)
+            cached = in_chunks(lambda part, cache, offset: block(part, cache, 0, offset), x, chunks)
+
+        assert torch.allclose(cached, plain, atol=1e-6)
 
 
 class TestTransformer:
@@ -167,3 +202,44 @@ class TestTransformer:
 
         with pytest.raises(ValueError):
             model(longer, tokens)
+
+    @pytest.mark.parametrize("chunks", CHUNKS.values(), ids=CHUNKS.keys())
+    def test_gives_the_same_logits_with_a_cache(self, model, chunks):
+        prefix, tokens = make_inputs()
+        cache = KVCache(TINY.layers)
+        outputs = []
+        start = 0
+        with torch.no_grad():
+            plain = model.eval()(prefix, tokens)
+            for i, count in enumerate(chunks):
+                outputs.append(model(prefix if i == 0 else None, tokens[:, start : start + count], cache))
+                start += count
+
+        assert torch.allclose(torch.cat(outputs, dim=1), plain, atol=1e-5)
+
+    def test_fills_the_cache_with_the_prefix_and_every_token(self, model):
+        prefix, tokens = make_inputs()
+        cache = KVCache(TINY.layers)
+        with torch.no_grad():
+            model(prefix, tokens[:, :2], cache)
+            model(None, tokens[:, 2:], cache)
+
+        assert cache.length == TINY.prefix_length + LENGTH
+
+    def test_returns_logits_for_the_given_tokens_alone_after_the_first_cached_call(self, model):
+        prefix, tokens = make_inputs()
+        cache = KVCache(TINY.layers)
+        with torch.no_grad():
+            model(prefix, tokens[:, :2], cache)
+            logits = model(None, tokens[:, 2:], cache)
+
+        assert logits.shape == (BATCH, LENGTH - 2, VOCAB_SIZE)
+
+    def test_refuses_a_token_past_its_positions_with_a_cache(self, model):
+        prefix, tokens = make_inputs(TINY.max_tokens + 1)
+        cache = KVCache(TINY.layers)
+        with torch.no_grad():
+            model(prefix, tokens[:, :-1], cache)
+
+        with pytest.raises(ValueError):
+            model(None, tokens[:, -1:], cache)
