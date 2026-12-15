@@ -121,6 +121,14 @@ class TestWriteDataset:
         with pytest.raises(ValueError):
             write_dataset(tmp_path, {f"subject {i}": [] for i in range(MAX_SUBJECTS + 1)})
 
+    def test_numbers_subjects_past_256(self, tmp_path):
+        doodles = {f"subject {i}": [line(DOT, key_id=i)] if i >= 298 else [] for i in range(300)}
+        write_dataset(tmp_path, doodles)
+        dataset = load_dataset(tmp_path)
+
+        assert dataset.index["subject"].tolist() == [298, 299]
+        assert [dataset.subjects[s] for s in dataset.index["subject"]] == ["subject 298", "subject 299"]
+
     def test_leaves_no_meta_when_a_run_fails_partway(self, written):
         folder, _ = written
 

@@ -18,9 +18,9 @@ META_FILE = "meta.json"
 SPLIT_FILE = "split.npy"
 PARTS = ("train", "validation", "test")
 PART_ENDS = (0.95, 0.975)
-MAX_SUBJECTS = 256
 TOKEN_DTYPE = np.dtype("<u2")
-INDEX_DTYPE = np.dtype([("start", "<i8"), ("length", "<u2"), ("subject", "<u1"), ("key_id", "<u8")])
+INDEX_DTYPE = np.dtype([("start", "<i8"), ("length", "<u2"), ("subject", "<u2"), ("key_id", "<u8")])
+MAX_SUBJECTS = np.iinfo(INDEX_DTYPE["subject"]).max + 1
 
 
 class Skipped(Exception):
