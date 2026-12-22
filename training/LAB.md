@@ -1255,3 +1255,258 @@ a step, two then two then one, and all at once.
 - **The cache gives the same logits within rounding**, 4.6 × 10⁻⁵ at most on the GPU, under the tolerance of 10⁻⁴.
 - **Sampling is 13.5 times faster with the cache.** Each step now runs the transformer on one position instead of the
   whole sequence.
+
+## Judge and evaluation (2026-12-22)
+
+### Setup
+
+`drew_training/drawings/raster.py` turns a drawing into a 32×32 image of 0s and 1s, read `image[y, x]`. `plot_line`
+draws each line between consecutive points with Bresenham's algorithm, in integers only. It always runs from the
+smaller endpoint, compared as an `(x, y)` tuple, so a line gives the same cells in both directions. A one-point stroke
+inks one pixel. The tests check the eight octants against the rounded true line, and, for every pair of points on a
+6×6 grid, that a line has no gaps, has one point per step, keeps every point within half a cell of the true line and
+gives the same cells backward.
+
+`drew_training/evaluation/judge.py` is the judge, a CNN that names a rasterized drawing's subject: three blocks of a
+3×3 convolution (padding 1), ReLU and 2×2 max-pooling, with 1 → 32 → 64 → 128 channels, then a linear layer from the
+128 × 4 × 4 = 2,048 features to the 345 subjects. That's 799,577 parameters. `features` returns the 2,048-number
+vector the linear layer reads.
+
+`drew_training/evaluation/measures.py`:
+
+| Measure | What it computes |
+|---|---|
+| `accuracy` | Share of rows whose highest logit is at their target |
+| `diversity` | Mean Euclidean distance over every pair of different rows of one prompt's features; `nan` below two rows |
+| `validity` | Share of samples that decode and pass the checker; an empty list raises |
+| `confident_failures` | The wrong rows, ranked by the probability of the wrong guess, highest first |
+
+The scripts in `drew-data`:
+
+- **`judge_prepare.py`** rasterizes up to 3,000 training, 100 validation and 300 test drawings of each subject from
+  the split of the 345-subject dataset (seed 0). That's 1,035,000, 34,500 and 103,500 images, each packed to 128
+  bytes, in `processed\rasters_345\`.
+- **`judge_train.py`** trains the judge with Adam (learning rate 10⁻³, batches of 512) for 10 epochs. It keeps the
+  epoch with the best validation accuracy and records its test accuracy.
+- **`evaluate.py`** loads a checkpoint and samples 50 drawings for each prompt. The prompts are each subject's first
+  name (345 prompts) and every held-out word in the vocabulary (95 prompts). Sampling uses guidance 2.0, temperature
+  0.6 and top-p 0.8, from seed 0. The judge then judges every drawing. The script prints the table and saves, in its
+  run folder, a CSV of each prompt's accuracy and diversity, a sheet of the 20 surest failures, and a sheet of 8
+  drawings each of words chosen by hand. The reference row is the judge on the test rasters, the diversity of 50 test
+  doodles of each subject, and the test split's median length.
+
+### Judge
+
+| Epoch | Training loss | Validation accuracy |
+|---|---|---|
+| 1 | 1.978 | 61.3% |
+| 2 | 1.369 | 64.5% |
+| 3 | 1.229 | 66.0% |
+| 4 | 1.147 | 66.8% |
+| 5 | 1.089 | 67.2% |
+| 6 | 1.048 | 67.1% |
+| 7 | 1.014 | 67.3% |
+| 8 | 0.986 | 67.6% |
+| 9 | 0.963 | 67.4% |
+| 10 | 0.944 | 67.4% |
+
+The kept judge is from epoch 8, `runs\judge_20261222-191548\judge.pt` (sha256 starting `187f8e95585c`). **Its test
+accuracy is 67.4%**, against chance at 0.29%.
+
+The subjects it is least sure of on real test doodles, with the subject each is most often mistaken for:
+
+| Subject | Accuracy | Most often taken for |
+|---|---|---|
+| marker | 13% | crayon, 13% |
+| garden hose | 21% | snake, 6% |
+| bear | 25% | panda, 11% |
+| squiggle | 25% | ocean, 16% |
+| aircraft carrier | 26% | cruise ship, 11% |
+| pool | 26% | pond, 10% |
+| dog | 31% | horse, 10% |
+| coffee cup | 32% | mug, 41% |
+
+### Counts
+
+The kept checkpoint (step 283,005):
+
+| Drawings | Prompt accuracy | Diversity | Validity | Median tokens |
+|---|---|---|---|---|
+| Trained wordings (345 prompts) | 90.2% | 19.28 | 100.0% | 25 |
+| Held-out words (95 prompts) | 29.2% | 21.93 | 100.0% | 34 |
+| Real test doodles | 67.4% | 25.62 | 100.0% | 28 |
+
+Accuracy across prompts:
+
+| Prompts | Mean | Median | At 100% | At 0% | Below 50% |
+|---|---|---|---|---|---|
+| Trained wordings | 90.2% | 98% | 136 of 345 | 0 | 16 |
+| Held-out words | 29.2% | 6% | 5 of 95 | 28 | 69 |
+
+The lowest trained wordings, with the judge's own accuracy on real doodles of the subject and what it most often
+takes them for:
+
+| Prompt | Accuracy of drawings | Judge on real doodles | Most often taken for, on real doodles |
+|---|---|---|---|
+| hurricane | 8% | 39% | tornado, 30% |
+| coffee cup | 12% | 32% | mug, 41% |
+| school bus | 14% | 46% | bus, 31% |
+| face | 20% | 68% | smiley face, 12% |
+| cup | 24% | 37% | mug, 28% |
+| marker | 26% | 13% | crayon, 13% |
+| violin | 34% | 51% | guitar, 19% |
+
+The held-out words at the extremes:
+
+| | Words |
+|---|---|
+| 96% to 100% | earphones, clinic, slacks, sneaker, stairway (100%); airliner, kayak, sunglasses, penitentiary (98%); jet, squid, yacht (96%) |
+| 0% | 28 words, among them feline, sunshine, oak, dwelling, biscuit, quill, trout, spaceship, toad, lyre, pony, crayfish, jeans, parakeet |
+
+The held-out words named in the sampling sheets: `feline` 0%, `sunshine` 0%, `oak` 0%, `dwelling` 0%, `puppy` 2%,
+`salmon` 8%, `kitten` 38%, `automobile` 62%, `blossom` 74%, `jet` 96%.
+
+### Sheets
+
+**The 20 surest failures all come from held-out words, and the judge is sure of each to 1.00.** They are 9 words
+repeated: `pony` drawn as roller skates (4), `moped` as a bicycle (3), `smartphone` as a calculator (3), `drizzle` as a
+beard (3), `dwelling` as a castle (2), `orchid` as a spider (2), `sunshine` as rain, `dagger` as a popsicle and
+`spaceship` as a sink.
+
+- **The model drew the wrong subject** for `pony` (an L-shaped boot on wheels), `moped` (a bicycle), `dwelling` (a
+  castle with battlements), `sunshine` (a cloud with rain), `dagger` (a popsicle) and `spaceship` (a sink with a tap).
+- **The judge is wrong about `drizzle`**: the three drawings are rain clouds with falling lines, which it reads as a
+  beard. On real test doodles it takes 0% of rain for beard.
+- **`smartphone` and `orchid` are unclear**: the phones have a screen and a keypad, much like a calculator; the
+  flowers are a center with long thin petals, much like a spider.
+
+The hand-picked words, in GloVe and in no caption:
+
+- **`limousine`** draws 8 vehicles: long bodies on two wheels, some with windows.
+- **`puppies`** draws 8 animal faces with large ears, closer to a bear or a mouse than a dog in most.
+- **`hound`** draws mixed animals: 4 of 8 are a body on legs, the others heads, one with whiskers like a cat.
+
+### Findings
+
+- **The model's drawings of trained wordings are easier to recognize than human doodles.** The judge names 90.2% of
+  them against 67.4% of real test doodles. At temperature 0.6 and guidance 2.0 the drawings are closer to each
+  subject's typical shape. They are also less varied: their diversity, 19.28, is 75% of the real doodles' 25.62. The
+  judge's test accuracy is therefore not a ceiling on the model's accuracy.
+- **The trained wordings that fail are mostly subjects with a near twin**: hurricane and tornado, coffee cup, cup and
+  mug, school bus and bus, face and smiley face, violin and guitar. The judge confuses the same pairs on real doodles,
+  so these scores measure the judge as much as the model.
+- **Held-out words reach 29.2%, 100 times chance, but split in two.** 12 words reach 96% or more, while 28 are never
+  recognized. The words that work are mostly close synonyms or near-compounds of their subject's name (earphones,
+  slacks, sneaker, airliner, kayak). In the sheet of failures, every wrong drawing of a word is the same wrong
+  subject, but that sheet holds only the 9 words the judge is surest of; across all failing words, most draw a mix
+  (see the next section).
+- **Held-out drawings are longer and more varied than trained ones**: a median of 34 tokens against 25, and diversity
+  21.93 against 19.28.
+- **The judge is overconfident**: all 20 failures are at a probability of 1.00, including the rain clouds it calls a
+  beard.
+- **The judge stops improving after epoch 5**: validation accuracy stays within 67.1% to 67.6% while the training
+  loss falls from 1.089 to 0.944.
+- **Every one of the 22,000 drawings is valid.**
+
+### Decisions
+
+- **The judge is fixed** at `runs\judge_20261222-191548\judge.pt` (`187f8e95585c`), the default in `evaluate.py`, for
+  every comparison of checkpoints.
+- **Evaluation runs at guidance 2.0, temperature 0.6 and top-p 0.8, from seed 0, with 50 drawings a prompt**, the
+  sampler's defaults.
+
+## Held-out words in GloVe and the encoder (2026-12-22)
+
+### Setup
+
+`drew-data\neighbors_check.py` takes the 95 held-out words of the evaluation and ranks the 345 subjects for each word
+in two spaces:
+
+- **GloVe:** the averaged word vectors the encoder reads (`Encoder.average`). Each subject scores the cosine
+  similarity of its closest name in `names.toml`.
+- **The encoder:** its output prefix for the word against the prefix of every name, flattened, with the same rule.
+
+It then samples 50 drawings of each word, on the kept checkpoint at the evaluation settings, and records the subject
+the judge sees most often in them and that subject's share of the drawings. The output, one row per word, is
+`neighbors.csv` in the evaluation's run folder.
+
+### Counts
+
+| Space | Subject nearest | Subject in the top 5 | Median rank |
+|---|---|---|---|
+| GloVe | 65 of 95 (68.4%) | 91 (95.8%) | 1 |
+| Encoder | 62 (65.3%) | 86 (90.5%) | 1 |
+
+Model accuracy, grouped by the rank of the word's subject:
+
+| Rank | GloVe: words | Mean accuracy | Encoder: words | Mean accuracy |
+|---|---|---|---|---|
+| 1 | 65 | 38.0% | 62 | 40.0% |
+| 2 to 5 | 26 | 9.1% | 24 | 9.2% |
+| 6 to 20 | 3 | 22.7% | 7 | 8.3% |
+| Over 20 | 1 | 0.0% | 2 | 8.0% |
+
+| GloVe | Encoder | Words | Mean accuracy |
+|---|---|---|---|
+| Subject nearest | Subject nearest | 54 | 44.1% |
+| Subject nearest | Another nearest | 11 | 8.0% |
+| Another nearest | Subject nearest | 8 | 12.2% |
+| Another nearest | Another nearest | 22 | 9.4% |
+
+Of the 54 words whose subject is nearest in both, 13 reach 90% or more, 29 are below 50% and 9 are at 0%.
+
+Of the 69 words below 50%, the subject drawn most often is the encoder's nearest subject for 17 and GloVe's for 11.
+The most-drawn subject takes a median of 28% of a word's drawings; 20 of the 69 words have one subject in half their
+drawings or more.
+
+The 28 words at 0%:
+
+| Word (subject) | GloVe rank, nearest | Encoder rank, nearest | Drawn most |
+|---|---|---|---|
+| feline (cat) | 1 | 2, bird | bird, 34% |
+| biscuit (cookie) | 1 | 1 | basketball, 18% |
+| quill (feather) | 1 | 23, syringe | spoon, 8% |
+| trout (fish) | 1 | 1 | golf club, 14% |
+| spaceship (flying saucer) | 2, airplane | 4, airplane | cruise ship, 90% |
+| toad (frog) | 1 | 1 | snake, 12% |
+| lyre (harp) | 1 | 2, trombone | squiggle, 16% |
+| pony (horse) | 5, rollerskates | 5, rollerskates | rollerskates, 38% |
+| dwelling (house) | 5, barn | 6, bed | castle, 68% |
+| crayfish (lobster) | 2, snake | 5, peas | feather, 40% |
+| jeans (pants) | 1 | 1 | shorts, 86% |
+| parakeet (parrot) | 1 | 1 | mouse, 20% |
+| lake (pond) | 1 | 1 | river, 58% |
+| hare (rabbit) | 2, elephant | 1 | sheep, 24% |
+| shears (scissors) | 1 | 2, broom | rake, 64% |
+| lamb (sheep) | 25, steak | 1 | bread, 18% |
+| football (soccer ball) | 2, basketball | 3, basketball | basketball, 86% |
+| tarantula (spider) | 1 | 7, cat | golf club, 26% |
+| teaspoon (spoon) | 2, onion | 4, onion | pear, 56% |
+| chipmunk (squirrel) | 1 | 2, raccoon | bear, 16% |
+| sunshine (sun) | 2, rain | 2, rain | rain, 24% |
+| cardigan (sweater) | 1 | 1 | golf club, 40% |
+| needle (syringe) | 1 | 1 | crayon, 12% |
+| molar (tooth) | 1 | 15, hexagon | hexagon, 50% |
+| oak (tree) | 1 | 2, leaf | matches, 20% |
+| maple (tree) | 5, leaf | 19, leaf | ice cream, 48% |
+| urn (vase) | 1 | 17, skull | pond, 46% |
+| melon (watermelon) | 1 | 1 | pear, 22% |
+
+### Findings
+
+- **GloVe mostly points the right way.** For 68% of held-out words the subject is the nearest of 345, and for 96% it
+  is in the top 5.
+- **The encoder mostly keeps GloVe's neighbors**: the subject is nearest for 65% of words after it, against 68%
+  before. 11 words lose their subject in the encoder and 8 gain it.
+- **The largest loss comes after the encoder.** When the subject is nearest in both spaces, the model draws it 44% of
+  the time on average, and 9 of those 54 words are never drawn as their subject.
+- **A word whose subject is not the nearest is almost never drawn**: 9% on average with the subject second to fifth,
+  in either space.
+- **Most failing words draw a mix, not one wrong subject.** The most-drawn subject takes a median of 28% of a failing
+  word's drawings, and it matches the encoder's or GloVe's nearest subject for only 17 and 11 of the 69 words. The
+  drawn subjects are often unrelated to the word (cardigan as a golf club, needle as a crayon, oak as matches).
+- **The consistent failures are mostly near neighbors**: jeans as shorts (86%), football as basketball (86%), lake as
+  river (58%), dwelling as a castle (68%), spaceship as a cruise ship (90%). Several of these are pairs the judge
+  also finds hard to tell apart.
+- **GloVe's own neighbors explain a few failures**: `sunshine` is nearer to rain than to sun, `pony` to roller skates,
+  `football` to basketball, and `teaspoon` to onion.
