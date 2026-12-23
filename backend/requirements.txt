@@ -1,4 +1,4 @@
-fastapi==0.165.2
+fastapi==0.168.0
 uvicorn==0.56.0
-psycopg[binary]==3.3.9
+psycopg[binary]==3.3.10
 certifi==2026.11.20
