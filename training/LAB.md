@@ -1586,3 +1586,82 @@ on or next to the same dot, until the sampler's limit ends them.
 - **The transformer encoder stays**: it keeps the single-subject numbers and reads word order, which scenes need.
 - **The dot loop is open.** Scenes go ahead; the loop is checked again on the scenes run, whose prompts are longer and
   more varied.
+
+## Dot loops on unseen words (2026-12-27)
+
+### Setup
+
+The transformer encoder's checkpoint ends half its drawings of held-out words in a loop of one-point strokes (see the
+previous entry). Three checks, all at the evaluation settings (guidance 2.0, temperature 0.6, top-p 0.8, seed 0):
+
+- **The data:** the longest run of one-point strokes in each of 200,000 random training drawings.
+- **The prefix:** for each of the 95 held-out words, its prefix averaged over its real slots, against the nearest of
+  every trained name's (cosine distance), and the share of 25 drawings with a run of 8 or more one-point strokes.
+- **Fixes:** a rule in a copy of the sampler that refuses more than N one-point strokes in a row, on the kept
+  checkpoint; then four runs of 30,000 steps with `train_345.py`'s settings and schedule, each measured on 10 drawings
+  of every trained name and 25 of every held-out word:
+
+| Run | Change |
+|---|---|
+| Baseline | None |
+| Noise 0.5 | Gaussian noise added to each caption word's GloVe vector while training, scaled to the vector's size: the noisy vector keeps a cosine of about 0.89 with it |
+| Noise 1.0 | The same at 1.0: a cosine of about 0.71 |
+| Averaged path | The average of the projected words added to every slot of the encoder's output |
+
+### Counts
+
+Runs of one-point strokes in real drawings:
+
+| Longest run | 1 or more | 2 or more | 3 or more | 5 or more | 8 or more |
+|---|---|---|---|---|---|
+| Drawings | 13.6% | 3.4% | 1.4% | 0.4% | 0.1% |
+
+Against 41.5% of the kept checkpoint's held-out drawings with a run of 8 or more.
+
+The loop rate follows the prefix's distance from the nearest trained name (Spearman 0.79 over 95 words):
+
+| Held-out words | Mean distance | Loop rate |
+|---|---|---|
+| Nearest third | 0.125 | 8% |
+| Middle third | 0.378 | 47% |
+| Farthest third | 0.545 | 70% |
+
+The worst: `kitten` and `biscuit` 100%, `feline` and `rat` 96%, `stallion`, `crayfish`, `salmon` and `locomotive` 92%.
+
+The sampler rule, on held-out words:
+
+| Rule | Accuracy | Median tokens | At the 128 limit | Runs of 8 or more |
+|---|---|---|---|---|
+| None | 26.7% | 127 | 44% | 42% |
+| At most 4 in a row | 27.2% | 88 | 39% | 0% |
+| At most 2 in a row | 26.5% | 83 | 37% | 0% |
+
+Trained names stay at 89% to 91% accuracy under every rule.
+
+The short runs:
+
+| Run | Validation loss | Trained: accuracy | Trained: runs of 8 or more | Held-out: accuracy | Held-out: runs of 8 or more | Held-out: at the 128 limit |
+|---|---|---|---|---|---|---|
+| Baseline | 3.778 | 83.1% | 9% | 29.9% | 15% | 14% |
+| **Noise 0.5** | 3.778 | 83.0% | 9% | **35.5%** | **9%** | **9%** |
+| Noise 1.0 | 3.782 | 80.4% | 9% | 32.6% | 20% | 18% |
+| Averaged path | 3.780 | 84.3% | 10% | 29.0% | 18% | 15% |
+
+### Findings
+
+- **The loop is the model's, not the data's.** Real drawings almost never have 8 one-point strokes in a row (0.1%).
+- **An unfamiliar prefix sets it off.** Words whose prefix sits far from every trained name loop most, 70% for the
+  farthest third against 8% for the nearest.
+- **A sampler rule only moves the loop.** It removes the runs of dots, but most of those drawings still reach the
+  128-token limit some other way, and accuracy doesn't change.
+- **Noise 0.5 is the only change that helps.** In the short runs it raises held-out accuracy from 29.9% to 35.5% and
+  brings held-out loops down to the trained names' level (9%), with the same validation loss and trained accuracy.
+  Noise 1.0 blurs the subjects (trained accuracy falls to 80.4%) and loops more; the averaged path changes nothing.
+- **Short runs loop less**: the baseline's held-out drawings loop 15% of the time at 30,000 steps, against 42% after
+  283,005. The loop grows with training, so the short runs show the direction of each change, not its size.
+
+### Decisions
+
+- **`Encoder` takes `word_noise`**, applied only while training, and the scenes run (`train_scenes.py`) trains with
+  0.5. Its evaluation checks whether held-out words still loop after a full run.
+- **No sampler rule**: it hides the dots without fixing the drawings.
