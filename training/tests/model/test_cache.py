@@ -34,6 +34,7 @@ class TestKVCache:
         cache = KVCache(LAYERS)
 
         assert cache.length == 0
+        assert cache.real is None
 
     @pytest.mark.parametrize("steps", [STEPS[:1], STEPS[:2], STEPS], ids=["first call", "one step", "two steps"])
     def test_length_counts_the_positions_appended(self, steps):

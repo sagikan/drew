@@ -2,6 +2,7 @@ from functools import reduce
 
 import pytest
 import torch
+from torch.nn import functional as F
 
 from drew_training.drawings.check import check
 from drew_training.drawings.codec import MAX_TOKENS, VOCAB_SIZE, SpecialToken, decode, get_point_id
@@ -10,12 +11,13 @@ from drew_training.model.cache import KVCache
 from drew_training.model.encoder import Encoder
 from drew_training.model.sampler import Pen, Settings, adjust, advance, allowed, guide, sample, top_p
 from drew_training.model.transformer import Config, Transformer
+from drew_training.text.vocab import MAX_WORDS, PAD_ID
 
-TINY = Config(layers=2, width=16, heads=4, prefix_length=2, max_tokens=8)
+TINY = Config(layers=2, width=16, heads=4, max_tokens=8)
 WORDS = 10
 WORD_WIDTH = 8
-# Two-word prompts, padded, and an empty one
-PROMPTS = torch.tensor([[1, 2], [3, 0], [4, 5], [0, 0]])
+# Two-word prompts, one-word and empty ones, padded to every slot
+PROMPTS = F.pad(torch.tensor([[1, 2], [3, PAD_ID], [4, 5], [PAD_ID, PAD_ID]]), (0, MAX_WORDS - 2), value=PAD_ID)
 ROUNDS = 50
 SETTINGS = {
     "defaults": Settings(),
@@ -42,7 +44,7 @@ MASKS = torch.tensor([[True, True, True, False]])
 def models() -> tuple[Encoder, Transformer]:
     """Builds a tiny untrained encoder and transformer, in eval mode"""
     torch.manual_seed(0)
-    encoder = Encoder(torch.randn(WORDS, WORD_WIDTH), width=TINY.width, prefix_length=TINY.prefix_length)
+    encoder = Encoder(torch.randn(WORDS, WORD_WIDTH), width=TINY.width, heads=TINY.heads)
     transformer = Transformer(TINY)
 
     return encoder.eval(), transformer.eval()
@@ -56,7 +58,9 @@ class RecordingTransformer(Transformer):
         super().__init__(config)
         self.calls: list[tuple[bool, int, KVCache | None]] = []
 
-    def forward(self, prefix: torch.Tensor | None, tokens: torch.Tensor, cache: KVCache | None = None) -> torch.Tensor:
+    def forward(
+        self, prefix: tuple[torch.Tensor, torch.Tensor] | None, tokens: torch.Tensor, cache: KVCache | None = None
+    ) -> torch.Tensor:
         """Records the call, then runs the transformer as usual"""
         self.calls.append((prefix is not None, tokens.shape[1], cache))
 
@@ -67,7 +71,7 @@ class RecordingTransformer(Transformer):
 def recording_models() -> tuple[Encoder, RecordingTransformer]:
     """Builds a tiny untrained encoder and a recording transformer, in eval mode"""
     torch.manual_seed(0)
-    encoder = Encoder(torch.randn(WORDS, WORD_WIDTH), width=TINY.width, prefix_length=TINY.prefix_length)
+    encoder = Encoder(torch.randn(WORDS, WORD_WIDTH), width=TINY.width, heads=TINY.heads)
     transformer = RecordingTransformer(TINY)
 
     return encoder.eval(), transformer.eval()

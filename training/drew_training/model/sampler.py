@@ -118,7 +118,7 @@ def sample(
     settings: Settings,
     generator: torch.Generator,
 ) -> list[Tokens]:
-    """Returns one drawing's tokens per padded prompt, valid by construction; both models must be in eval mode"""
+    """Returns one drawing's tokens per prompt padded to MAX_WORDS, valid by construction; both models in eval mode"""
     device = prompt_ids.device
     max_tokens = transformer.config.max_tokens
     b = len(prompt_ids)

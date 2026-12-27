@@ -2,12 +2,13 @@ import torch
 
 
 class KVCache:
-    """Every attention layer's keys and values for the positions already computed, so a step computes only new ones"""
+    """Every attention layer's keys and values for the positions already computed, and which prefix slots are real"""
 
     def __init__(self, layers: int) -> None:
-        """Starts with no positions in any layer"""
+        """Starts with no positions in any layer and no prefix slots"""
         self.keys: list[torch.Tensor | None] = [None] * layers
         self.values: list[torch.Tensor | None] = [None] * layers
+        self.real: torch.Tensor | None = None
 
     @property
     def length(self) -> int:

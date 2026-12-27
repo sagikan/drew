@@ -43,12 +43,13 @@ def make_vectors(length: int = LENGTH) -> torch.Tensor:
     return torch.randn(BATCH, length, TINY.width)
 
 
-def make_inputs(length: int = LENGTH) -> tuple[torch.Tensor, torch.Tensor]:
-    """Returns a random prefix and random point tokens for a batch of drawings"""
-    prefix = torch.randn(BATCH, TINY.prefix_length, TINY.width)
+def make_inputs(length: int = LENGTH) -> tuple[tuple[torch.Tensor, torch.Tensor], torch.Tensor]:
+    """Returns a random prefix with every slot real, and random point tokens, for a batch of drawings"""
+    vectors = torch.randn(BATCH, TINY.prefix_length, TINY.width)
+    real = torch.ones(BATCH, TINY.prefix_length, dtype=torch.bool)
     tokens = torch.randint(len(SpecialToken), VOCAB_SIZE, (BATCH, length))
 
-    return prefix, tokens
+    return (vectors, real), tokens
 
 
 def in_chunks(run, x: torch.Tensor, chunks: tuple[int, ...]) -> torch.Tensor:
@@ -161,13 +162,24 @@ class TestTransformer:
         assert not torch.allclose(before[:, 3:], after[:, 3:])
 
     def test_lets_every_drawing_position_read_the_prefix(self, model):
-        prefix, tokens = make_inputs()
+        (vectors, real), tokens = make_inputs()
         with torch.no_grad():
-            before = model(prefix, tokens)
-            after = model(torch.randn_like(prefix), tokens)
+            before = model((vectors, real), tokens)
+            after = model((torch.randn_like(vectors), real), tokens)
         unchanged = [i for i in range(LENGTH) if torch.allclose(before[:, i], after[:, i])]
 
         assert unchanged == []
+
+    def test_never_reads_the_vectors_of_padded_prefix_slots(self, model):
+        (vectors, real), tokens = make_inputs()
+        real[:, 1:] = False
+        changed = vectors.clone()
+        changed[:, 1:] = torch.randn_like(changed[:, 1:])
+        with torch.no_grad():
+            before = model((vectors, real), tokens)
+            after = model((changed, real), tokens)
+
+        assert torch.allclose(before, after, atol=1e-6)
 
     def test_ties_the_head_to_the_token_embedding(self, model):
         assert model.head.weight is model.tokens.weight
@@ -198,15 +210,16 @@ class TestTransformer:
             model(prefix, tokens)
 
     def test_refuses_a_prefix_of_another_length(self, model):
-        prefix, tokens = make_inputs()
-        longer = torch.cat((prefix, prefix), dim=1)
+        (vectors, real), tokens = make_inputs()
+        longer = (torch.cat((vectors, vectors), dim=1), torch.cat((real, real), dim=1))
 
         with pytest.raises(ValueError):
             model(longer, tokens)
 
     @pytest.mark.parametrize("chunks", CHUNKS.values(), ids=CHUNKS.keys())
-    def test_gives_the_same_logits_with_a_cache(self, model, chunks):
+    def test_gives_the_same_logits_with_a_cache_for_whole_and_padded_prefixes(self, model, chunks):
         prefix, tokens = make_inputs()
+        prefix[1][0, 1:] = False
         cache = KVCache(TINY.layers)
         outputs = []
         start = 0
@@ -227,6 +240,16 @@ class TestTransformer:
 
         assert cache.length == TINY.prefix_length + LENGTH
 
+    def test_keeps_the_prefixs_real_slots_in_the_cache_after_the_first_call(self, model):
+        (vectors, real), tokens = make_inputs()
+        real[0, 1:] = False
+        cache = KVCache(TINY.layers)
+        with torch.no_grad():
+            model((vectors, real), tokens[:, :2], cache)
+            model(None, tokens[:, 2:], cache)
+
+        assert torch.equal(cache.real, real)
+
     def test_returns_logits_for_the_given_tokens_alone_after_the_first_cached_call(self, model):
         prefix, tokens = make_inputs()
         cache = KVCache(TINY.layers)
@@ -244,3 +267,12 @@ class TestTransformer:
 
         with pytest.raises(ValueError):
             model(None, tokens[:, -1:], cache)
+
+    def test_leaves_the_cache_empty_when_it_refuses_the_first_call(self, model):
+        prefix, tokens = make_inputs(TINY.max_tokens + 1)
+        cache = KVCache(TINY.layers)
+        with pytest.raises(ValueError), torch.no_grad():
+            model(prefix, tokens, cache)
+
+        assert cache.length == 0
+        assert cache.real is None

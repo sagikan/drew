@@ -145,26 +145,40 @@ class Transformer(nn.Module):
         elif isinstance(module, nn.Embedding):
             nn.init.normal_(module.weight, std=INIT_STD)
 
-    def forward(self, prefix: torch.Tensor | None, tokens: torch.Tensor, cache: KVCache | None = None) -> torch.Tensor:
+    def forward(
+        self, prefix: tuple[torch.Tensor, torch.Tensor] | None, tokens: torch.Tensor, cache: KVCache | None = None
+    ) -> torch.Tensor:
         """Returns the logits after each given drawing token; with a cache, only the first call takes the prefix"""
         offset = cache.length if cache is not None else 0
 
         S = tokens.shape[1]
+        K = self.config.prefix_length
         if prefix is not None:
-            K = self.config.prefix_length
-            if prefix.shape[1] != K:
-                raise ValueError(f"Lengths of configured ({K}) and given ({prefix.shape[1]}) prefixes don't match.")
+            vectors, real = prefix
+            if vectors.shape[1] != K:
+                raise ValueError(f"Lengths of configured ({K}) and given ({vectors.shape[1]}) prefixes don't match.")
             S += K
-        if self.config.positions < offset + S:
-            raise ValueError(f"Sequence of length {offset + S} exceeds max positions count ({self.config.positions}).")
+        else:
+            real = cache.real if cache is not None else None
+        T = S + offset
+        if self.config.positions < T:
+            raise ValueError(f"Sequence of length {T} exceeds max positions count ({self.config.positions}).")
+        if cache is not None:
+            cache.real = real
+        B = tokens.shape[0]
+        if real is not None:
+            keys = torch.cat((real, torch.ones(B, T - K, dtype=torch.bool, device=tokens.device)), dim=1)
 
         # Concatenation of the prefix, if given, and the embedded drawing tokens, plus each position's vector
         out = (
-            torch.cat((prefix, self.tokens(tokens)), dim=1) if prefix is not None else self.tokens(tokens)
-        ) + self.positions(torch.arange(offset, offset + S, device=tokens.device))
+            torch.cat((vectors, self.tokens(tokens)), dim=1) if prefix is not None else self.tokens(tokens)
+        ) + self.positions(torch.arange(offset, T, device=tokens.device))
         # Dropout regularization on the embeddings
         out = self.drop(out)
-        mask = self.mask[offset : offset + S, : offset + S]
+        # Masking (at/before query + real)
+        mask = self.mask[offset:T, :T]
+        if real is not None:
+            mask = mask & keys[:, None, None, :]
         # Application of all transformer blocks, sequentially
         for layer, block in enumerate(self.blocks):
             out = block(out, mask, cache, layer)
