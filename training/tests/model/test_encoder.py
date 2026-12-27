@@ -76,3 +76,45 @@ class TestEncoder:
         assert all(values.isfinite().all() for values in after.values())
         assert [name for name in before if torch.equal(before[name], after[name])] == ["words.weight"]
         assert not encoder.words.weight.requires_grad
+
+    @pytest.mark.parametrize("word_noise", [0.0, 0.5])
+    def test_adds_no_word_noise_in_eval_mode(self, word_noise):
+        torch.manual_seed(0)
+        noisy = Encoder(VECTORS, WIDTH, HEADS, word_noise=word_noise).eval()
+
+        first, _ = noisy(PROMPTS)
+        second, _ = noisy(PROMPTS)
+
+        assert torch.equal(first, second)
+
+    def test_adds_word_noise_while_training(self):
+        torch.manual_seed(0)
+        noisy = Encoder(VECTORS, WIDTH, HEADS, word_noise=0.5).train()
+
+        first, _ = noisy(PROMPTS)
+        second, _ = noisy(PROMPTS)
+
+        assert not torch.equal(first, second)
+
+    def test_trains_without_noise_when_word_noise_is_zero(self):
+        torch.manual_seed(0)
+        plain = Encoder(VECTORS, WIDTH, HEADS).train()
+
+        first, _ = plain(PROMPTS)
+        second, _ = plain(PROMPTS)
+
+        assert torch.equal(first, second)
+
+    def test_leaves_an_empty_prompt_untouched_by_word_noise(self):
+        torch.manual_seed(0)
+        noisy = Encoder(VECTORS, WIDTH, HEADS, word_noise=0.5).train()
+        empty = torch.full((1, 2), PAD_ID)
+
+        first, _ = noisy(empty)
+        second, _ = noisy(empty)
+
+        assert torch.equal(first, second)
+
+    def test_refuses_negative_word_noise(self):
+        with pytest.raises(ValueError):
+            Encoder(VECTORS, WIDTH, HEADS, word_noise=-0.1)
