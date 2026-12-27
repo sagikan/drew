@@ -44,12 +44,11 @@ def expected_parameters(config: Config) -> int:
 
 
 class Attention(nn.Module):
-    """Causal multi-head self-attention: each position mixes in the values of itself and the positions before it"""
+    """Masked multi-head self-attention: each position mixes in the values of the positions its mask marks True"""
 
     def __init__(self, config: Config) -> None:
-        """Creates the joint query, key and value projection, the output projection and the causal mask"""
+        """Creates the joint query, key and value projection, the output projection and the dropouts"""
         super().__init__()
-        self.register_buffer("mask", causal_mask(config.positions), persistent=False)
         d = config.width
         self.h = config.heads
         if d % self.h != 0:
@@ -60,7 +59,9 @@ class Attention(nn.Module):
         self.attn_drop = nn.Dropout(config.dropout)
         self.resid_drop = nn.Dropout(config.dropout)
 
-    def forward(self, x: torch.Tensor, cache: KVCache | None = None, layer: int = 0, offset: int = 0) -> torch.Tensor:
+    def forward(
+        self, x: torch.Tensor, mask: torch.Tensor, cache: KVCache | None = None, layer: int = 0
+    ) -> torch.Tensor:
         """Returns the attention output for x, both shaped (batch size, positions, width)"""
         B, S, d = x.shape
         q, k, v = (y.view(B, S, self.h, self.d_h).transpose(1, 2) for y in self.qkv(x).chunk(3, dim=-1))
@@ -68,7 +69,7 @@ class Attention(nn.Module):
             k, v = cache.append(layer, k, v)
         # (Q @ K^T) / sqrt(d // h) with -inf wherever mask is False (for softmax)
         scores = (q @ k.transpose(-2, -1)) / sqrt(self.d_h)
-        scores.masked_fill_(~self.mask[offset : offset + S, : offset + S], float("-inf"))
+        scores.masked_fill_(~mask, float("-inf"))
         # Softmax normalization of query-key compatibility with dropout regularization
         weights = self.attn_drop(F.softmax(scores, dim=-1))
         # Multiplication of weights by V to get weighted values, then transpose back + heads merge
@@ -107,9 +108,11 @@ class Block(nn.Module):
         self.norm2 = nn.LayerNorm(d, bias=False)
         self.mlp = MLP(config)
 
-    def forward(self, x: torch.Tensor, cache: KVCache | None = None, layer: int = 0, offset: int = 0) -> torch.Tensor:
+    def forward(
+        self, x: torch.Tensor, mask: torch.Tensor, cache: KVCache | None = None, layer: int = 0
+    ) -> torch.Tensor:
         """Returns the block output for x, both shaped (batch size, positions, width)"""
-        x = x + self.attention(self.norm1(x), cache, layer, offset)
+        x = x + self.attention(self.norm1(x), mask, cache, layer)
 
         return x + self.mlp(self.norm2(x))
 
@@ -118,10 +121,11 @@ class Transformer(nn.Module):
     """Predicts the next drawing token at every position, from a prompt's prefix and the drawing tokens so far"""
 
     def __init__(self, config: Config) -> None:
-        """Creates the embeddings, the blocks, the final LayerNorm and the head tied to the token embedding"""
+        """Creates the causal mask, embeddings, blocks, final LayerNorm and the head tied to the token embedding"""
         super().__init__()
         self.config = config
         d = config.width
+        self.register_buffer("mask", causal_mask(config.positions), persistent=False)
         self.tokens = nn.Embedding(VOCAB_SIZE, d)
         self.positions = nn.Embedding(config.positions, d)
         self.drop = nn.Dropout(config.dropout)
@@ -160,9 +164,10 @@ class Transformer(nn.Module):
         ) + self.positions(torch.arange(offset, offset + S, device=tokens.device))
         # Dropout regularization on the embeddings
         out = self.drop(out)
+        mask = self.mask[offset : offset + S, : offset + S]
         # Application of all transformer blocks, sequentially
         for layer, block in enumerate(self.blocks):
-            out = block(out, cache, layer, offset)
+            out = block(out, mask, cache, layer)
         # Layer normalization + slice to drawing tokens only (prefix positions don't predict)
         out = self.norm(out)
         if prefix is not None:

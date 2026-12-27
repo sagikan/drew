@@ -21,6 +21,7 @@ from drew_training.model.transformer import (
 TINY = Config(layers=2, width=16, heads=4, prefix_length=2, max_tokens=8)
 BATCH = 3
 LENGTH = 5
+CAUSAL = causal_mask(LENGTH)
 # How a sequence of LENGTH positions is split across the calls that fill a cache
 CHUNKS = {"one a step": (1, 1, 1, 1, 1), "several after the first": (2, 2, 1), "all at once": (5,)}
 
@@ -51,12 +52,12 @@ def make_inputs(length: int = LENGTH) -> tuple[torch.Tensor, torch.Tensor]:
 
 
 def in_chunks(run, x: torch.Tensor, chunks: tuple[int, ...]) -> torch.Tensor:
-    """Runs x through run a chunk of positions at a time with one cache, and joins the outputs"""
+    """Runs x through run a chunk of positions at a time, with one cache and the chunk's rows of the causal mask"""
     cache = KVCache(TINY.layers)
     outputs = []
     start = 0
     for count in chunks:
-        outputs.append(run(x[:, start : start + count], cache, start))
+        outputs.append(run(x[:, start : start + count], CAUSAL[start : start + count, : start + count], cache))
         start += count
 
     return torch.cat(outputs, dim=1)
@@ -90,24 +91,24 @@ class TestAttention:
     def test_keeps_the_shape_of_its_input(self):
         x = make_vectors()
 
-        assert Attention(TINY)(x).shape == x.shape
+        assert Attention(TINY)(x, CAUSAL).shape == x.shape
 
     @pytest.mark.parametrize("position", range(LENGTH))
-    def test_never_lets_a_position_read_a_later_one(self, position):
+    def test_lets_a_position_read_only_the_positions_its_mask_allows(self, position):
         x = make_vectors().requires_grad_()
-        Attention(TINY)(x)[:, position].sum().backward()
+        Attention(TINY)(x, CAUSAL.T)[:, position].sum().backward()
         reach = x.grad.abs().sum(dim=(0, 2))
 
-        assert (reach[position + 1 :] == 0).all()
-        assert (reach[: position + 1] > 0).all()
+        assert (reach[:position] == 0).all()
+        assert (reach[position:] > 0).all()
 
     @pytest.mark.parametrize("chunks", CHUNKS.values(), ids=CHUNKS.keys())
     def test_gives_the_same_output_with_a_cache(self, chunks):
         attention = Attention(TINY)
         x = make_vectors()
         with torch.no_grad():
-            plain = attention(x)
-            cached = in_chunks(lambda part, cache, offset: attention(part, cache, 0, offset), x, chunks)
+            plain = attention(x, CAUSAL)
+            cached = in_chunks(lambda part, mask, cache: attention(part, mask, cache, 0), x, chunks)
 
         assert torch.allclose(cached, plain, atol=1e-6)
 
@@ -129,15 +130,15 @@ class TestBlock:
     def test_keeps_the_shape_of_its_input(self):
         x = make_vectors()
 
-        assert Block(TINY)(x).shape == x.shape
+        assert Block(TINY)(x, CAUSAL).shape == x.shape
 
     @pytest.mark.parametrize("chunks", CHUNKS.values(), ids=CHUNKS.keys())
     def test_gives_the_same_output_with_a_cache(self, chunks):
         block = Block(TINY).eval()
         x = make_vectors()
         with torch.no_grad():
-            plain = block(x)
-            cached = in_chunks(lambda part, cache, offset: block(part, cache, 0, offset), x, chunks)
+            plain = block(x, CAUSAL)
+            cached = in_chunks(lambda part, mask, cache: block(part, mask, cache, 0), x, chunks)
 
         assert torch.allclose(cached, plain, atol=1e-6)
 
