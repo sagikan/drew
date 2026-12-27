@@ -81,7 +81,7 @@ class TestCausalMask:
 
 class TestExpectedParameters:
     @pytest.mark.parametrize(
-        ("config", "expected"), [(SMALL, 5_015_552), (MEDIUM, 14_601_216)], ids=["small", "medium"]
+        ("config", "expected"), [(SMALL, 5_020_672), (MEDIUM, 14_608_896)], ids=["small", "medium"]
     )
     def test_follows_the_formula(self, config, expected):
         assert expected_parameters(config) == expected

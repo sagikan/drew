@@ -1,8 +1,8 @@
 import pytest
 import torch
 
-from drew_training.model.encoder import PREFIX_LENGTH, Encoder
-from drew_training.text.vocab import PAD_ID
+from drew_training.model.encoder import Encoder
+from drew_training.text.vocab import MAX_WORDS, PAD_ID
 
 VECTORS = torch.tensor([[0, 0, 0], [1, 2, 3], [3, -2, 1]], dtype=torch.float16)
 WIDTH = 8
@@ -43,7 +43,7 @@ class TestEncoder:
 
         assert average.tolist() == [[2, 0, 2], [3, -2, 1], [7, 8, 9]]
 
-    @pytest.mark.parametrize("prefix_length", [1, PREFIX_LENGTH])
+    @pytest.mark.parametrize("prefix_length", [1, MAX_WORDS])
     def test_returns_a_prefix_of_vectors_of_the_given_width_for_each_prompt(self, prefix_length):
         encoder = Encoder(VECTORS, WIDTH, prefix_length)
         prefix = encoder(torch.tensor([[1, 2], [2, PAD_ID], [PAD_ID, PAD_ID]]))

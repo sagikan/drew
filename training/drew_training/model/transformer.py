@@ -6,8 +6,8 @@ from torch import nn
 from torch.nn import functional as F
 
 from ..drawings.codec import MAX_TOKENS, VOCAB_SIZE
+from ..text.vocab import MAX_WORDS
 from .cache import KVCache
-from .encoder import PREFIX_LENGTH
 
 INIT_STD = 0.02
 
@@ -19,7 +19,7 @@ class Config:
     layers: int
     width: int
     heads: int
-    prefix_length: int = PREFIX_LENGTH
+    prefix_length: int = MAX_WORDS
     max_tokens: int = MAX_TOKENS
     dropout: float = 0.0
 

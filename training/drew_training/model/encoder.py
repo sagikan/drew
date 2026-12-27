@@ -1,15 +1,13 @@
 import torch
 from torch import nn
 
-from ..text.vocab import PAD_ID
-
-PREFIX_LENGTH = 4
+from ..text.vocab import MAX_WORDS, PAD_ID
 
 
 class Encoder(nn.Module):
     """Turns prompts into prefix vectors: the average of their words' frozen GloVe vectors, through a small MLP"""
 
-    def __init__(self, vectors: torch.Tensor, width: int, prefix_length: int = PREFIX_LENGTH) -> None:
+    def __init__(self, vectors: torch.Tensor, width: int, prefix_length: int = MAX_WORDS) -> None:
         """Creates the frozen pre-trained vectors lookup, the empty prompt vectors, and MLP from given parameters"""
         super().__init__()
         self.words = nn.Embedding.from_pretrained(vectors.float(), freeze=True)
