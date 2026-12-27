@@ -1510,3 +1510,79 @@ The 28 words at 0%:
   also finds hard to tell apart.
 - **GloVe's own neighbors explain a few failures**: `sunshine` is nearer to rain than to sun, `pony` to roller skates,
   `football` to basketball, and `teaspoon` to onion.
+
+## Transformer text encoder (2026-12-27)
+
+### Setup
+
+`drew_training/model/encoder.py` now reads a prompt's words in order, where it averaged their GloVe vectors before:
+
+| Part | Value |
+|---|---|
+| Words | The frozen GloVe vectors (100 wide), projected to the model's width, 256 |
+| Positions | A learned vector for each of the 24 word slots (`MAX_WORDS`) |
+| Blocks | 2 transformer blocks, 8 heads, no causal mask: each word reads every real word of the prompt |
+| Padding | Masked: no word reads a padded slot. An empty prompt gets a learned vector in slot 0, so it has one real slot |
+| Output | One prefix vector per word slot (24, not 4), with the mask of which slots are real |
+| Trained parameters | 1,606,400, the GloVe table excluded |
+
+The drawing transformer's attention now takes its mask from the caller, and it combines the causal mask with the
+prefix's padding: no drawing token reads a padded prefix slot, with or without the key-value cache.
+
+`drew-data\train_345.py` trained it from scratch with every setting of the 2026-12-15 run unchanged: the same 12,075,000
+drawings, 283,005 steps, seed, schedule and validation batches. Prompts are padded to 24 slots. The run took 3 hours 2
+minutes, against 2 hours 16 minutes before: the prefix is 6 times longer and the encoder has two blocks.
+
+### Losses
+
+| Step | Training loss | Validation loss | Before (validation) | Gradient norm |
+|---|---|---|---|---|
+| 2,500 | 4.497 | 4.382 | 4.418 | 0.96 |
+| 10,000 | 4.082 | 3.986 | 3.999 | 0.85 |
+| 50,000 | 3.846 | 3.756 | 3.758 | 0.87 |
+| 100,000 | | 3.692 | 3.697 | |
+| 150,000 | 3.742 | 3.653 | 3.657 | 1.21 |
+| 200,000 | | 3.611 | 3.616 | |
+| 250,000 | 3.671 | 3.581 | 3.584 | 1.74 |
+| **283,005** | 3.672 | **3.572** | 3.573 | 1.88 |
+
+### Counts
+
+`evaluate.py` on the last checkpoint (step 283,005), with the same judge, settings and seed as before:
+
+| Drawings | Prompt accuracy | Before | Diversity | Before | Validity | Median tokens | Before |
+|---|---|---|---|---|---|---|---|
+| Trained wordings (345 prompts) | 90.1% | 90.2% | 19.16 | 19.28 | 100.0% | 24 | 25 |
+| Held-out words (95 prompts) | 28.0% | 29.2% | 23.29 | 21.93 | 100.0% | **127** | 34 |
+| Real test doodles | 67.4% | | 25.62 | | 100.0% | 28 | |
+
+The held-out words' median of 127 tokens led to a check: 25 drawings each of 8 trained names and 8 held-out words,
+at three guidance settings, with a one-off script that isn't kept.
+
+| Guidance | Trained: median tokens | At the 128 limit | Held-out: median tokens | At the 128 limit |
+|---|---|---|---|---|
+| 0 | 42 | 24% | 42 | 24% |
+| 1 | 30 | 4% | 128 | 54% |
+| 2 | 29 | 0% | 128 | 52% |
+
+The long drawings start like a normal drawing, then repeat one-point strokes, a point and a lift again and again,
+on or next to the same dot, until the sampler's limit ends them.
+
+### Findings
+
+- **Single-subject numbers hold.** The validation loss ends 0.001 below the old run, and stayed 0.002 to 0.005 below
+  it from step 50,000 on. Accuracy on trained wordings is 90.1% against 90.2%, and held-out words 28.0% against 29.2%.
+- **Held-out words now end in a loop of dots half the time.** At guidance 1 and 2, about half the drawings of a
+  held-out word run to the 128-token limit, against none of the trained names at guidance 2. The judge still names the
+  drawing's first part, so accuracy barely moves, but the drawings are worse than the numbers say. The diversity rises
+  for the same reason: the dots spread the features.
+- **The loop comes from the prompt, not from guidance.** Guidance 0 draws from the empty prompt alone, and loops 24% of
+  the time for both kinds of prompt. Guidance 1 draws from the prompt alone, with no guidance at all: a trained name
+  loops 4% of the time there, a held-out word 54%. So the model itself loops on a prefix built from an unseen word,
+  which sits further from what it trained on than the old average of vectors did.
+
+### Decisions
+
+- **The transformer encoder stays**: it keeps the single-subject numbers and reads word order, which scenes need.
+- **The dot loop is open.** Scenes go ahead; the loop is checked again on the scenes run, whose prompts are longer and
+  more varied.
