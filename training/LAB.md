@@ -1665,3 +1665,108 @@ The short runs:
 - **`Encoder` takes `word_noise`**, applied only while training, and the scenes run (`train_scenes.py`) trains with
   0.5. Its evaluation checks whether held-out words still loop after a full run.
 - **No sampler rule**: it hides the dots without fixing the drawings.
+
+## Scenes with two and three objects (2026-12-28)
+
+### Setup
+
+`drew_training/scenes/` builds drawings of several subjects from single doodles:
+
+| Part | Value |
+|---|---|
+| Layouts | Left of, right of, above, below and next to (side by side, either order), each in two half-grid cells; two or three copies of one subject, three as a triangle |
+| Boxes | 14 to 16 dots, placed at random in their cell; each doodle is refit from its raw strokes into its box |
+| Order | The strokes are joined in the caption's order, so the first-named subject is drawn first; a scene over 128 tokens or 64 strokes is drawn again |
+| Captions | Written fresh every time a scene is seen: 6 relation templates with 2 to 4 phrasings a relation, 4 count templates, plurals with 12 exceptions, and only countable names for counts |
+| Held-out pictures | 5% of subject pairs on each axis (side by side, one above the other), and of subjects for each count, by a hash: never in training or validation |
+| Vocabulary | `vocab_scenes`: `vocab_345` plus 92 plurals, 40,152 words |
+
+`drew-data\scenes_prepare.py` wrote 5,000,000 training scenes (52.5 tokens a scene on average), 20,000 validation
+scenes and 10,000 test scenes of held-out pictures, from 1,000 training, 200 validation and 200 test doodles of every
+subject (the same parts as the single-subject split). Writing took 19 minutes.
+
+`drew-data\train_scenes.py` trained from scratch with `train_345.py`'s model and settings, and:
+
+- every batch of 128 holds 90 single-subject drawings and 38 scenes (30%);
+- 3 epochs over the single-subject drawings, 402,498 steps, each scene seen 3.1 times;
+- `word_noise` 0.5 (see the previous entry);
+- validation on single subjects (the same batches and captions as `train_345.py`) and on scenes, the best checkpoint
+  picked on the two weighted 90 to 38.
+
+The run took 5 hours 9 minutes.
+
+### Losses
+
+Single subjects are compared at the same share of each run's schedule, since this run's schedule is 42% longer:
+
+| Step | Training loss | Validation loss | Single subjects | Encoder run, same share | Scenes | Gradient norm |
+|---|---|---|---|---|---|---|
+| 2,500 | 4.269 | 4.233 | 4.438 | | 3.749 | 0.82 |
+| 25,000 | 3.621 | 3.608 | 3.853 | 3.887 | 3.027 | 0.79 |
+| 50,000 | 3.530 | 3.527 | 3.778 | 3.793 | 2.931 | 0.85 |
+| 100,000 | 3.471 | 3.471 | 3.725 | 3.725 | 2.869 | 0.98 |
+| 200,000 | 3.405 | 3.410 | 3.667 | 3.660 | 2.801 | 1.26 |
+| 300,000 | 3.353 | 3.358 | 3.616 | 3.605 | 2.749 | 1.66 |
+| 350,000 | 3.331 | 3.337 | 3.594 | 3.582 | 2.726 | 1.86 |
+| **402,498** | 3.319 | **3.328** | **3.585** | 3.572 | **2.718** | 2.13 |
+
+### Counts
+
+`evaluate.py` on the last checkpoint (step 402,498), with the same judge, settings and seed as before:
+
+| Drawings | Prompt accuracy | Encoder run | Diversity | Encoder run | Validity | Median tokens | Encoder run |
+|---|---|---|---|---|---|---|---|
+| Trained wordings (345 prompts) | 88.1% | 90.1% | 19.23 | 19.16 | 100.0% | 24 | 24 |
+| Held-out words (95 prompts) | 33.2% | 28.0% | 22.06 | 23.29 | 100.0% | **48** | 127 |
+| Real test doodles | 67.4% | | 25.62 | | 100.0% | 28 | |
+
+Dot loops, with the previous entry's check (10 drawings of every trained name, 25 of every held-out word):
+
+| Drawings | Accuracy | Median tokens | At the 128 limit | Runs of 8 or more | Encoder run: runs of 8 or more |
+|---|---|---|---|---|---|
+| Trained names | 88.4% | 24 | 4% | 5% | |
+| Held-out words | 32.9% | 48 | 36% | 31% | 42% |
+
+`scene_evaluate.py`, with 8 drawings a prompt. A drawing's strokes go to the cell whose center is nearest their
+middle, each cell's strokes are refit to the grid and judged; "in place" means every subject is named in its own
+cell, "swapped" that the two are named in each other's. The same split and judge on 2,000 real validation scenes give
+the last two columns:
+
+| Prompts | Both subjects in place | Swapped | Objects named right | Real scenes: in place | Real scenes: objects |
+|---|---|---|---|---|---|
+| Trained pictures, left/right/above/below (120) | 62.4% | 0.0% | 79.6% | 30.8% | 54.9% |
+| Trained pictures, next to (40) | 69.4% | | 83.4% | 28.7% | 54.9% |
+| Held-out pictures, left/right/above/below (120) | 63.1% | 0.0% | 78.3% | 30.8% | 54.9% |
+| Held-out pictures, next to (40) | 64.1% | | 79.5% | 28.7% | 54.9% |
+| Counts, every copy the subject (60) | 71.5% | | 83.4% | 26.2% | 56.1% |
+
+The swap test (a pair passes when its subjects are in place more often than swapped, in both orders) passes for 57 of
+60 trained pairs and 57 of 60 held-out pairs.
+
+### Sheets
+
+`runs\scene_eval_trainscenes_20261228-154445_20261228-205828\sheet.png`: 10 pairs in both orders, three drawings
+each, and five counts. Every relation drawing puts its subjects in the captioned places, and swapping the words swaps
+them (necklace and pear, grapes and shovel, sheep and circle, tent and snowman, and the rest). Two drawings miss: a
+"hurricane below a palm tree" with no palm tree, and a "three crayons" with two crayons and a dot. Some pandas in
+"three pandas" look like other animals' faces.
+
+### Findings
+
+- **The model learned the relations, not the pairs.** Held-out pictures, pairs it never saw in that arrangement, are
+  in place as often as trained ones (63.1% against 62.4%), and no drawing of either kind is swapped.
+- **The real scenes are no ceiling.** The model's scenes score twice the real ones (62% against 31% in place), as its
+  single subjects beat real doodles (88% against 67%): it draws each subject's most typical doodle, which the judge
+  knows best. The real-scene column shows that the split and refit work, not the most a model can reach.
+- **Single subjects cost a little.** The single-subject loss ends 0.013 above the encoder run, and trained wordings
+  lose 2 points (88.1% against 90.1%), the price of giving 30% of every batch to scenes.
+- **Word noise halves the held-out drawings' length and helps their accuracy.** Held-out words rise from 28.0% to
+  33.2%, and their median length falls from 127 tokens to 48. The loop is smaller, not gone: 31% of held-out drawings
+  still have a run of 8 one-point strokes, against 42%.
+
+### Decisions
+
+- **The scenes model is kept**: the right subjects land in the right places, swapping the words swaps them, and the
+  relations carry over to unseen pairs.
+- **No object separator.** Splitting by cell is enough to judge scenes; the model keeps objects apart without one.
+- **The dot loop stays open** for held-out words: a third of their drawings still loop.
