@@ -1770,3 +1770,84 @@ them (necklace and pear, grapes and shovel, sheep and circle, tent and snowman, 
   relations carry over to unseen pairs.
 - **No object separator.** Splitting by cell is enough to judge scenes; the model keeps objects apart without one.
 - **The dot loop stays open** for held-out words: a third of their drawings still loop.
+
+## ONNX export (2026-12-30)
+
+### Setup
+
+`drew_training/export/` writes the scenes model (`trainscenes_20261228-154445`, step 402,498) as ONNX files for
+onnxruntime, with `drew-data\export_model.py`:
+
+| File | Inputs | Outputs |
+|---|---|---|
+| `encoder.onnx` | Word ids, padded with 0 | The prefix vectors and which slots are real |
+| `decoder.onnx` | The prefix, its real slots and the drawing so far | The logits after every drawing token |
+| `decoder_cached.onnx` | The prefix (24 slots on the first call, 0 after), its real slots, the new tokens and every layer's past keys and values (6 pairs, length 0 on the first call) | The logits after the new tokens, and every layer's keys and values so far |
+| `vocab.txt` | | The 40,152 words, one per line, in the order of their rows in the GloVe table |
+
+| Choice | Value |
+|---|---|
+| Exporter | `torch.onnx.export` with the TorchScript exporter (`dynamo=False`), opset 18. The newer exporter can't yet leave the cached decoder's batch and token dimensions open at sizes 0 and 1 |
+| GloVe table | Inside `encoder.onnx` as 16-bit floats, which is how `vectors.npy` stores it, so nothing rounds |
+| Open dimensions | Batch, word slots, tokens and past positions |
+| Sizes | Each file records its own (layers, heads, width, prefix slots, token limit) in its metadata |
+| 8-bit | onnxruntime's dynamic quantization of every `MatMul` weight to 8-bit integers; the lookup tables (GloVe, tokens, positions) stay as they are |
+
+Parity runs 100 random prompts, from empty to all 24 words, then the drawings PyTorch samples from them (up to 127
+tokens). Each decoder gets PyTorch's prefix, so its difference is its own; the cached decoder goes one token at a time.
+
+The evaluation samples through onnxruntime on the CPU (`evaluate.py --onnx`), with the same judge, settings and seed.
+The drawings differ from the PyTorch run's only because the random draws happen on the CPU rather than the GPU.
+
+### Counts
+
+Largest differences from PyTorch:
+
+| Files | Encoder (prefix) | Decoder (logits) | Cached decoder, token by token (logits) | Same most likely token |
+|---|---|---|---|---|
+| Full | 6.6e-5 | 6.0e-5 | 5.0e-5 | 100.00% |
+| 8-bit | 3.65 | 10.5 | 6.58 | 89.87% |
+
+Sizes:
+
+| Files | `encoder.onnx` | `decoder.onnx` | `decoder_cached.onnx` | The page's download (encoder, cached decoder, vocabulary) |
+|---|---|---|---|---|
+| Full | 13.8 MB | 20.3 MB | 20.2 MB | 34.4 MB |
+| 8-bit | 9.3 MB | 6.1 MB | 6.0 MB | **15.6 MB** |
+
+The 8-bit encoder is mostly the 16-bit GloVe table (7.7 MB). The vocabulary is 0.3 MB.
+
+`evaluate.py`:
+
+| Drawings | PyTorch (GPU) | Full ONNX | 8-bit ONNX | Median tokens: PyTorch, full, 8-bit |
+|---|---|---|---|---|
+| Trained wordings (345 prompts) | 88.1% | 88.2% | **87.5%** | 24, 24, 25 |
+| Held-out words (95 prompts) | 33.2% | 32.8% | **33.4%** | 48, 48, 50 |
+
+Every drawing is valid in all three. Speed on this machine's CPU, 20 drawings one at a time, each the prompt
+and the empty prompt together, through `sample` with the cached decoder:
+
+| Files | Threads | A token | A drawing | Tokens a drawing |
+|---|---|---|---|---|
+| Full | All | 0.99 ms | 38 ms | 39 |
+| Full | One | 1.13 ms | 44 ms | 39 |
+| 8-bit | All | 0.87 ms | 31 ms | 35 |
+| 8-bit | One | 0.73 ms | 26 ms | 35 |
+
+The times include the Python sampling loop.
+
+### Findings
+
+- **The full files are the model.** Every difference is under 1e-4, with and without the cache, at every prompt
+  length, and the most likely token always matches.
+- **8 bits move the logits a lot but not the drawings.** The most likely token changes at 1 step in 10, yet trained
+  wordings lose 0.7 points against the full files (87.5% against 88.2%) and held-out words gain 0.6. Most likely the
+  changed steps are those where several tokens were already close, and top-p sampling picks among them anyway.
+- **Small and fast enough for a page.** 15.6 MB to download, half of it the GloVe table, and about 30 ms a drawing
+  here, even on one thread. A phone several times slower still draws in well under a second.
+
+### Decisions
+
+- **The page gets the 8-bit `encoder.onnx` and `decoder_cached.onnx`, and `vocab.txt`**: within a point of the full
+  model, and less than half its size.
+- **`decoder.onnx` is only for checking**: the page always uses the cache.
