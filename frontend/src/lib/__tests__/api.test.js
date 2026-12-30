@@ -1,37 +1,25 @@
 import { describe, expect, it, vi } from "vitest";
-import { requestDrawing, wake } from "../api";
+import { keepDrawing, wake } from "../api";
 
-const DRAWING = { size: 32, strokes: [[[0, 0], [1, 1]]], model: "placeholder" };
+const DRAWING = { size: 32, strokes: [[[0, 0], [1, 1]]], model: "drew@test" };
 
-// Answers fetch with a JSON body
-function respond(status, body) {
-  return vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status }));
-}
-
-describe("requestDrawing", () => {
-  it("posts the prompt and returns the drawing", async () => {
-    const fetch = respond(200, DRAWING);
+describe("keepDrawing", () => {
+  it("posts the prompt with its drawing", () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetch);
-    const drawing = await requestDrawing("a cat");
+    keepDrawing("a cat", DRAWING);
 
-    expect(drawing).toEqual(DRAWING);
-    expect(fetch).toHaveBeenCalledWith("/api/draw", expect.objectContaining({ method: "POST", body: '{"prompt":"a cat"}' }));
+    expect(fetch).toHaveBeenCalledWith("/api/drawings", expect.objectContaining({ method: "POST", body: JSON.stringify({ prompt: "a cat", drawing: DRAWING }), keepalive: true }));
   });
 
-  it.each([
-    ["the server's message", () => respond(429, { error: "Drew needs a moment. Try again shortly." }), "Drew needs a moment. Try again shortly."],
-    ["a plain message for a reply that isn't JSON", () => vi.fn().mockResolvedValue(new Response("Bad gateway", { status: 502 })), "Something went wrong."],
-    ["a plain message when the server can't be reached", () => vi.fn().mockRejectedValue(new TypeError("Failed to fetch")), "Can't reach Drew right now."]
-  ])("throws %s", async (_case, makeFetch, message) => {
-    vi.stubGlobal("fetch", makeFetch());
+  it("ignores a failure", async () => {
+    const fetch = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", fetch);
+    keepDrawing("a cat", DRAWING);
+    // An unhandled rejection would fail the run once the failed call settles
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
-    await expect(requestDrawing("a cat")).rejects.toThrow(message);
-  });
-
-  it("passes a cancel through untouched", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new DOMException("Aborted", "AbortError")));
-
-    await expect(requestDrawing("a cat")).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
 

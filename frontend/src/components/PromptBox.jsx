@@ -6,8 +6,9 @@ const MAX_INPUT_HEIGHT = 192;
 // The character count only shows this close to the limit
 const COUNT_FROM = MAX_PROMPT_LENGTH - 50;
 
-// The prompt input: Enter draws, Shift+Enter adds a line, and while Drew draws the button (or Escape) stops it
-export default function PromptBox({ busy, error, onSubmit, onStop }) {
+/* The prompt input: Enter draws, Shift+Enter adds a line, and while Drew draws the button (or Escape) stops it.
+   `onType` hears each change to the text, so the model can start loading while the visitor types */
+export default function PromptBox({ busy, error, onSubmit, onStop, onType }) {
   const [text, setText] = useState("");
   const inputRef = useRef(null);
   const prompt = text.trim();
@@ -59,7 +60,10 @@ export default function PromptBox({ busy, error, onSubmit, onStop }) {
           placeholder="What should Drew draw?"
           aria-label="Prompt"
           autoFocus
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            setText(event.target.value);
+            onType?.();
+          }}
           onKeyDown={handleKeyDown}
         />
         {text.length >= COUNT_FROM && (

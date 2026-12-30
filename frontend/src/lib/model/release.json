@@ -1,0 +1,9 @@
+{
+  "release": "model-v1",
+  "url": "https://github.com/sagikan/drew/releases/download/model-v1/",
+  "files": {
+    "encoder.onnx": "e1baa2e1088bcf8465946d748033b7fd95e2d124db34710d232320e5964f0380",
+    "decoder_cached.onnx": "5129271b4fba6b3f0a7b9760a9b3f6f479a4e5510305cceca63d8fe8da4683d7",
+    "vocab.txt": "eda90240ff50752fcf5c45253ce212dce0eb6163e6820ee336640f1682bf8de9"
+  }
+}

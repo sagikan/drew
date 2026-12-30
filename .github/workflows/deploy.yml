@@ -31,6 +31,20 @@ jobs:
       - run: npm ci
         working-directory: frontend
 
+      # The model's files come from its GitHub Release, and each must match its pin, or the deploy stops
+      - name: Download the model
+        working-directory: frontend
+        env:
+          PINS: src/lib/model/release.json
+        run: |
+          url=$(jq -r .url "$PINS")
+          jq -r '.files | to_entries[] | "\(.value)  \(.key)"' "$PINS" > "$RUNNER_TEMP/model.sha256"
+          mkdir -p public/model
+          while read -r hash name; do
+            curl -fsSL --retry 3 -o "public/model/$name" "$url$name"
+          done < "$RUNNER_TEMP/model.sha256"
+          cd public/model && sha256sum --check --strict "$RUNNER_TEMP/model.sha256"
+
       - run: npm run build
         working-directory: frontend
         env:

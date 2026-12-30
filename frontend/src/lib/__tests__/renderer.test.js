@@ -74,6 +74,42 @@ describe("createRenderer", () => {
     expect(frames).toHaveLength(0);
   });
 
+  it("draws the strokes so far, then waits for more", () => {
+    const { ctx, frames, renderer } = setup();
+    renderer.setDrawing({ id: 1, size: 32, strokes: DRAWING.strokes.slice(0, 1), done: false });
+    runFrames(frames);
+
+    expect(ctx.lineTo).toHaveBeenCalledWith(...toScreen([2, 0], LAYOUT));
+    expect(frames).toHaveLength(1);
+  });
+
+  it("keeps the pen where it got to when more strokes come, and finishes once the drawing is done", () => {
+    const { ctx, frames, renderer } = setup();
+    renderer.setDrawing({ id: 1, size: 32, strokes: DRAWING.strokes.slice(0, 1), done: false });
+    runFrames(frames);
+    vi.clearAllMocks();
+    renderer.setDrawing({ id: 1, size: 32, strokes: DRAWING.strokes, done: true });
+    runFrames(frames, 0);
+    const firstStrokeStill = ctx.lineTo.mock.calls.some(([x, y]) => x === toScreen([2, 0], LAYOUT)[0] && y === toScreen([2, 0], LAYOUT)[1]);
+    runFrames(frames);
+
+    expect(firstStrokeStill).toBe(true);
+    expect(ctx.arc).toHaveBeenCalledWith(...toScreen([5, 5], LAYOUT), 3.5, 0, Math.PI * 2);
+    expect(frames).toHaveLength(0);
+  });
+
+  it("starts the pen again for another drawing", () => {
+    const { ctx, frames, renderer } = setup();
+    renderer.setDrawing({ id: 1, ...DRAWING });
+    runFrames(frames);
+    renderer.setDrawing(null);
+    renderer.setDrawing({ id: 2, ...DRAWING });
+    vi.clearAllMocks();
+    runFrames(frames, 0);
+
+    expect(ctx.lineTo).not.toHaveBeenCalledWith(...toScreen([2, 0], LAYOUT));
+  });
+
   it("clears the drawing off the grid", () => {
     const { ctx, frames, renderer } = setup();
     renderer.setDrawing(DRAWING);
@@ -120,6 +156,15 @@ describe("createRenderer", () => {
     const { ctx, frames, renderer } = setup({ reducedMotion: true });
     renderer.setBusy(true);
     renderer.setDrawing(DRAWING);
+    runFrames(frames, 0);
+
+    expect(ctx.lineTo).toHaveBeenCalledWith(...toScreen([2, 0], LAYOUT));
+    expect(frames).toHaveLength(0);
+  });
+
+  it("shows the strokes so far at once when the visitor asks for less motion, and waits for more", () => {
+    const { ctx, frames, renderer } = setup({ reducedMotion: true });
+    renderer.setDrawing({ id: 1, size: 32, strokes: DRAWING.strokes.slice(0, 1), done: false });
     runFrames(frames, 0);
 
     expect(ctx.lineTo).toHaveBeenCalledWith(...toScreen([2, 0], LAYOUT));

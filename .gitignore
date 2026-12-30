@@ -53,8 +53,12 @@ glove*.txt
 runs/
 checkpoints/
 
-# Model weights
+# Model weights and the page's copy of the model's files
 weights/
+frontend/public/model/
+
+# Local checks of the page's model code against the real files
+frontend/scripts/
 *.pt
 *.pth
 *.onnx

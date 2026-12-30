@@ -3,72 +3,111 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import App from "../App";
 
-const DRAWING = { size: 32, strokes: [[[0, 0], [1, 1]]], model: "placeholder" };
+const DRAWING = { size: 32, strokes: [[[0, 0], [1, 1]]], model: "drew@test" };
 
-// Routes fetch calls: the health check always answers, the drawing call gets `draw`
-function stubApi(draw) {
-  const fetch = vi.fn((url, options) => (url.endsWith("/api/health") ? Promise.resolve(new Response('{"status":"ok"}')) : draw(url, options)));
+// Answers every API call: the health check and the drawing the page keeps
+function stubApi() {
+  const fetch = vi.fn((url) => Promise.resolve(url.endsWith("/api/health") ? new Response('{"status":"ok"}') : new Response(null, { status: 204 })));
 
   vi.stubGlobal("fetch", fetch);
 
   return fetch;
 }
 
-// Answers the drawing call after the request is cancelled, the way fetch does
-function waitForCancel(url, { signal }) {
+// A drawer whose drawings go the way `draw` says
+function fakeDrawer(draw) {
+  return { prepare: vi.fn(), draw: vi.fn(draw) };
+}
+
+// Draws until the drawing is cancelled, then rejects the way the browser drawer does
+function waitForCancel(prompt, { signal }) {
   return new Promise((resolve, reject) => {
     signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
   });
 }
 
+// Renders the page with a drawer, and types a prompt and Enter
+async function ask(drawer, prompt = "a cat") {
+  const user = userEvent.setup();
+  render(<App drawer={drawer} />);
+  await user.type(screen.getByRole("textbox", { name: "Prompt" }), `${prompt}{Enter}`);
+
+  return user;
+}
+
 describe("App", () => {
-  it("wakes the API, then shows the drawing for a prompt", async () => {
-    const fetch = stubApi(() => Promise.resolve(new Response(JSON.stringify(DRAWING))));
-    const user = userEvent.setup();
-    render(<App />);
-    await user.type(screen.getByRole("textbox", { name: "Prompt" }), "a cat{Enter}");
+  it("wakes the API, draws the prompt in the browser and keeps the drawing", async () => {
+    const fetch = stubApi();
+    const drawer = fakeDrawer(async () => DRAWING);
+    await ask(drawer);
     const drawing = await screen.findByRole("img", { name: "Drawing: a cat" });
 
     expect(drawing).toBeInTheDocument();
+    expect(drawer.draw).toHaveBeenCalledWith("a cat", expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(fetch).toHaveBeenCalledWith("/api/health");
-    expect(screen.getByRole("button", { name: "Draw" })).toBeEnabled();
+    expect(fetch).toHaveBeenCalledWith("/api/drawings", expect.objectContaining({ body: JSON.stringify({ prompt: "a cat", drawing: DRAWING }) }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Draw" })).toBeEnabled());
+  });
+
+  it("shows the strokes as they come, and can be stopped until the drawing is done", async () => {
+    stubApi();
+    const drawer = fakeDrawer((prompt, { onStrokes, signal }) => {
+      onStrokes([[[0, 0]]]);
+
+      return waitForCancel(prompt, { signal });
+    });
+    await ask(drawer);
+
+    expect(await screen.findByRole("img", { name: "Drawing: a cat" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+  });
+
+  it("starts loading the model while the visitor types", async () => {
+    stubApi();
+    const drawer = fakeDrawer(async () => DRAWING);
+    const user = userEvent.setup();
+    render(<App drawer={drawer} />);
+    await user.type(screen.getByRole("textbox", { name: "Prompt" }), "a");
+
+    expect(drawer.prepare).toHaveBeenCalled();
+    expect(drawer.draw).not.toHaveBeenCalled();
   });
 
   it("shows why a drawing failed", async () => {
-    stubApi(() => Promise.resolve(new Response('{"error":"Drew couldn\'t draw that."}', { status: 500 })));
-    const user = userEvent.setup();
-    render(<App />);
-    await user.type(screen.getByRole("textbox", { name: "Prompt" }), "a cat{Enter}");
+    stubApi();
+    await ask(fakeDrawer(async () => {
+      throw new Error("Drew can't draw in this browser.");
+    }));
     const alert = await screen.findByRole("alert");
 
-    expect(alert).toHaveTextContent("Drew couldn't draw that.");
+    expect(alert).toHaveTextContent("Drew can't draw in this browser.");
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
   });
 
   it("hides the last error while Drew thinks about the next prompt", async () => {
-    const draw = vi.fn()
-      .mockResolvedValueOnce(new Response('{"error":"Drew couldn\'t draw that."}', { status: 500 }))
-      .mockImplementationOnce(waitForCancel);
-    stubApi(draw);
-    const user = userEvent.setup();
-    render(<App />);
-    const input = screen.getByRole("textbox", { name: "Prompt" });
-    await user.type(input, "a cat{Enter}");
+    stubApi();
+    const drawer = fakeDrawer(waitForCancel);
+    drawer.draw.mockRejectedValueOnce(new Error("Can't reach Drew right now."));
+    const user = await ask(drawer);
     await screen.findByRole("alert");
-    await user.type(input, "{Enter}");
+    await user.type(screen.getByRole("textbox", { name: "Prompt" }), "{Enter}");
     await screen.findByRole("button", { name: "Stop" });
 
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("stops a drawing under way without an error", async () => {
-    stubApi(waitForCancel);
-    const user = userEvent.setup();
-    render(<App />);
-    await user.type(screen.getByRole("textbox", { name: "Prompt" }), "a cat{Enter}");
+  it("stops a drawing under way without an error, and keeps nothing", async () => {
+    const fetch = stubApi();
+    const user = await ask(fakeDrawer((prompt, { onStrokes, signal }) => {
+      onStrokes([[[0, 0]]]);
+
+      return waitForCancel(prompt, { signal });
+    }));
     await user.click(await screen.findByRole("button", { name: "Stop" }));
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Draw" })).toBeEnabled());
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(fetch).not.toHaveBeenCalledWith("/api/drawings", expect.anything());
   });
 });

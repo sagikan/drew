@@ -55,6 +55,14 @@ describe("PromptBox", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
+  it("tells the page each time the text changes", async () => {
+    const onType = vi.fn();
+    const { input, user } = setup({ onType });
+    await user.type(input, "cat");
+
+    expect(onType).toHaveBeenCalledTimes(3);
+  });
+
   it("shows the error", () => {
     setup({ error: "Can't reach Drew right now." });
 

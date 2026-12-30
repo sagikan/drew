@@ -14,7 +14,7 @@ function contentSecurityPolicy(apiUrl) {
   const apiOrigin = apiUrl ? new URL(apiUrl).origin : "";
   const policy = [
     "default-src 'self'",
-    "script-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval'",
     "style-src 'self'",
     "img-src 'self' data:",
     `connect-src 'self'${apiOrigin ? ` ${apiOrigin}` : ""}`,
@@ -45,6 +45,7 @@ export default defineConfig(({ command, mode, isPreview }) => {
     plugins: [react(), contentSecurityPolicy(env.VITE_API_URL)],
     base: command === "build" || isPreview ? "/drew/" : "/",
     server: { proxy: { "/api": DEV_API } },
+    worker: { format: "es" },
     test: {
       environment: "jsdom",
       include: ["src/**/__tests__/**/*.test.{js,jsx}"],

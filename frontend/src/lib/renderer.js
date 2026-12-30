@@ -1,7 +1,7 @@
 import { PEN } from "./drawingMachines";
 import { GRID_SIZE, clamp, drawingLength, firstDot, layoutGrid, partialDrawing, toScreen } from "./grid";
 
-// The pen moves at this many grid units per second, within these bounds for a whole drawing
+// The pen moves at this many grid units per second, but takes between these times over the drawing so far
 const INK_SPEED = 30;
 const MIN_INK_MS = 600;
 const MAX_INK_MS = 3200;
@@ -30,8 +30,8 @@ export function createRenderer(canvas) {
   let drawing = null;
   let pen = PEN.initial;
   let inkLength = 0;
-  let inkStart = 0;
-  let inkDuration = 0;
+  let inked = 0;
+  let inkFrame = 0;
   let busy = false;
   let busyStart = 0;
   let frame = 0;
@@ -86,10 +86,22 @@ export function createRenderer(canvas) {
     return layout.spacing >= 16 ? 1.25 : 1;
   }
 
+  // Moves the pen on by the time since the last frame, up to the last point so far; it finishes a finished drawing
+  function movePen(now) {
+    const speed = clamp(INK_SPEED, (inkLength * 1000) / MAX_INK_MS, (inkLength * 1000) / MIN_INK_MS);
+
+    inked = still() ? inkLength : Math.min(inkLength, inked + (speed * Math.max(0, now - inkFrame)) / 1000);
+    inkFrame = now;
+
+    if (drawing.done !== false && inked >= inkLength) {
+      pen = PEN.follow(pen, "finish");
+    }
+  }
+
   // Paints one frame: dots, the thinking ripple, then the drawing so far
   function paint(now) {
-    if (pen === "inking" && (still() || now - inkStart >= inkDuration)) {
-      pen = PEN.follow(pen, "finish");
+    if (pen === "inking") {
+      movePen(now);
     }
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -102,7 +114,7 @@ export function createRenderer(canvas) {
     }
 
     if (pen !== "empty") {
-      paintInk(now);
+      paintInk();
     }
   }
 
@@ -145,8 +157,7 @@ export function createRenderer(canvas) {
   }
 
   // Draws the strokes as far as the pen has got
-  function paintInk(now) {
-    const progress = pen === "inked" ? 1 : clamp((now - inkStart) / inkDuration, 0, 1);
+  function paintInk() {
     const lineWidth = clamp(layout.spacing * 0.15, 1.5, 3.5);
 
     ctx.strokeStyle = colors.ink;
@@ -155,7 +166,7 @@ export function createRenderer(canvas) {
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
 
-    for (const stroke of partialDrawing(drawing.strokes, inkLength * progress)) {
+    for (const stroke of partialDrawing(drawing.strokes, pen === "inked" ? inkLength : inked)) {
       const [startX, startY] = toScreen(stroke[0], layout);
 
       ctx.beginPath();
@@ -215,13 +226,19 @@ export function createRenderer(canvas) {
   schemeQuery.addEventListener("change", changeTheme);
 
   return {
-    // Shows a new drawing (or none), drawn from its first stroke
+    /* Shows a new drawing (or none), drawn from its first stroke. The same drawing again (by its id) with more strokes
+       keeps the pen where it is; one marked `done: false` keeps the pen waiting for more */
     setDrawing(next) {
+      const grows = next?.id !== undefined && next.id === drawing?.id;
+
       drawing = next?.strokes.length ? next : null;
-      pen = PEN.follow(pen, drawing ? "draw" : "clear");
       inkLength = drawing ? drawingLength(drawing.strokes) : 0;
-      inkDuration = clamp((inkLength / INK_SPEED) * 1000, MIN_INK_MS, MAX_INK_MS);
-      inkStart = performance.now();
+
+      if (!grows) {
+        pen = PEN.follow(pen, drawing ? "draw" : "clear");
+        inked = 0;
+        inkFrame = performance.now();
+      }
 
       if ((drawing?.size ?? GRID_SIZE) !== layout.size) {
         layout = layoutGrid(width, height, drawing?.size ?? GRID_SIZE);

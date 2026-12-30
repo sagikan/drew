@@ -4,17 +4,21 @@ import { DRAWING, PEN } from "../drawingMachines";
 describe("DRAWING", () => {
   it.each([
     ["empty", "ask", "thinking"],
-    ["thinking", "draw", "drawn"],
+    ["thinking", "draw", "drawing"],
     ["thinking", "fail", "failed"],
     ["thinking", "stop", "empty"],
+    ["drawing", "draw", "drawing"],
+    ["drawing", "finish", "drawn"],
+    ["drawing", "fail", "failed"],
+    ["drawing", "stop", "empty"],
     ["drawn", "ask", "thinking"],
     ["failed", "ask", "thinking"]
   ])("moves from %s on %s to %s", (state, event, expected) => {
     expect(DRAWING.next(state, event)).toBe(expected);
   });
 
-  it("can't ask again while Drew is thinking", () => {
-    expect(DRAWING.sources("ask")).not.toContain("thinking");
+  it("can't ask again while Drew is thinking or drawing", () => {
+    expect(DRAWING.sources("ask")).toEqual(["empty", "drawn", "failed"]);
   });
 });
 

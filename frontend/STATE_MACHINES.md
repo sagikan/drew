@@ -55,6 +55,7 @@ Code outside React (the canvas renderer) keeps the state in a variable and moves
 |---|---|---|
 | [`DRAWING`](#a-prompts-trip-to-drew-drawing) | [`lib/drawingMachines.js`](src/lib/drawingMachines.js) | `App.jsx` |
 | [`PEN`](#the-pen-on-the-canvas-pen) | [`lib/drawingMachines.js`](src/lib/drawingMachines.js) | `lib/renderer.js` |
+| [`TOKENS`](#a-drawings-tokens-tokens) | [`lib/model/grammar.js`](src/lib/model/grammar.js) | `allowed` and `advance`, in the model's worker |
 
 ## A prompt's trip to Drew (`DRAWING`)
 
@@ -62,31 +63,39 @@ Code outside React (the canvas renderer) keeps the state in a variable and moves
 stateDiagram-v2
   [*] --> empty
   empty --> thinking: ask
-  thinking --> drawn: draw
+  thinking --> drawing: draw
   thinking --> failed: fail
   thinking --> empty: stop
+  drawing --> drawn: finish
+  drawing --> failed: fail
+  drawing --> empty: stop
   drawn --> thinking: ask
   failed --> thinking: ask
 ```
 
+> Not drawn, since it keeps the state: `draw` while drawing
+
 | Move | Made by |
 |---|---|
 | `ask` | `handleSubmit` in `App.jsx`, when the prompt box sends a prompt |
-| `draw` | `handleSubmit`, once the API answers with a drawing (kept in `drawing`, with its prompt in `label`) |
-| `fail` | `handleSubmit`, when the API answers with an error or can't be reached (the message is kept in `error`) |
-| `stop` | `handleSubmit`, when the request is cancelled: the stop button or Escape (`handleStop`) aborts it |
+| `draw` | `show` in `handleSubmit`, each time the model's worker sends the strokes so far (kept in `drawing`, with its prompt in `label`): the first ends the thinking, and later ones keep the state |
+| `finish` | `handleSubmit`, once the worker sends the finished drawing; the page then hands it to the API to keep (`keepDrawing`) |
+| `fail` | `handleSubmit`, when the model's files can't load, the browser can't run them, or the drawing breaks (the message is kept in `error`) |
+| `stop` | `handleSubmit`, when the drawing is cancelled: the stop button or Escape (`handleStop`) aborts it, and the worker stops between tokens |
 
 | State | The grid | The prompt box |
 |---|---|---|
 | `empty` | Dots only | Sends; the button draws |
-| `thinking` | Dots only, with the ripple | Sends nothing: the button (and Escape) stops the request |
+| `thinking` | Dots only, with the ripple (the first drawing also downloads and opens the model) | Sends nothing: the button (and Escape) stops |
+| `drawing` | The strokes so far, drawn by the pen as they come | Sends nothing: the button (and Escape) stops |
 | `drawn` | The drawing, drawn by the pen | Sends; the button draws |
 | `failed` | Dots only | Shows the error above the box; sends |
 
-- **No second request.** `ask` isn't allowed from `thinking`, and the prompt box doesn't send while Drew is thinking,
-  so one request is under way at most.
-- **Doesn't track:** the prompt as typed (`PromptBox`), and the `AbortController` of the request under way
-  (`requestRef`), which only lives as long as `thinking` does.
+- **No second drawing.** `ask` isn't allowed from `thinking` or `drawing`, and the prompt box doesn't send while Drew
+  is busy, so one drawing is under way at most.
+- **Doesn't track:** the prompt as typed (`PromptBox`); the `AbortController` of the drawing under way
+  (`requestRef`), which only lives as long as `thinking` and `drawing` do; the drawing's `id` (`drawingsRef`), which
+  only tells the renderer that new strokes belong to the drawing it's already inking.
 
 ## The pen on the canvas (`PEN`)
 
@@ -103,16 +112,46 @@ stateDiagram-v2
 
 | Move | Made by |
 |---|---|
-| `draw` | `setDrawing` in `renderer.js`, given a drawing with strokes |
-| `clear` | `setDrawing`, given no drawing (`DotGrid` passes none unless `DRAWING` is `drawn`) |
-| `finish` | `paint`, once the pen's time is up (`inkDuration`, from the drawing's length), or straight away when the visitor asks for less motion |
+| `draw` | `setDrawing` in `renderer.js`, given a new drawing with strokes (another `id`) |
+| `clear` | `setDrawing`, given no drawing (`DotGrid` passes none unless `DRAWING` is `drawing` or `drawn`) |
+| `finish` | `movePen`, once the drawing is done (`done` isn't `false`) and the pen has reached its last point; straight away when the visitor asks for less motion |
 
-- **`inking`.** Each frame draws the strokes as far as the pen has got (`partialDrawing`), and asks for another frame.
+- **`inking`.** Each frame moves the pen on (`movePen`: 30 grid units a second, held to 0.6 to 3.2 seconds over the
+  strokes so far, never past the last point), draws the strokes that far (`partialDrawing`), and asks for another
+  frame. The same drawing again with more strokes keeps the pen where it is.
 - **`inked`.** Every stroke shows in full, and frames stop unless the ripple still runs.
 - **Only from empty.** A new drawing starts only on a cleared grid, which `DRAWING` guarantees: asking again clears the
   grid before the next drawing arrives.
 - **Doesn't track:** the thinking ripple, which follows `DRAWING`'s `thinking` (the `busy` prop) and only holds its
-  start time; the animation frame handle; the layout and theme colors, which are view state.
+  start time; how far the pen has got (`inked`) and when it last moved, a distance and a time worked out each frame;
+  the animation frame handle; the layout and theme colors, which are view state.
+
+## A drawing's tokens (`TOKENS`)
+
+The grammar the model's tokens follow, the same as `allowed` and `advance` in
+`training/drew_training/model/sampler.py`. It lives with the model's code in the worker, not in a component.
+
+```mermaid
+stateDiagram-v2
+  [*] --> start
+  start --> point: point
+  point --> point: point
+  point --> lift: lift
+  point --> end: end
+  lift --> point: point
+```
+
+| Move | Made by |
+|---|---|
+| `point`, `lift`, `end` | `advance` in `grammar.js`, for each token the sampling loop (`drawTokens`) picks: a grid point, LIFT or END (`moveOf`) |
+
+- **The limits.** `allowed` asks the table which moves the state allows, then narrows them by counts the pen keeps
+  anyway: no token past `MAX_TOKENS` (only END on the last), no LIFT where no stroke could follow it or once there
+  are `MAX_STROKES`, no point once the stroke has `MAX_POINTS`, and never the same point twice in a row.
+- **Refused tokens.** `advance` throws on a token `allowed` refuses; the loop only picks allowed ones, so it never
+  does.
+- **Doesn't track:** the token, stroke and point counts (`length`, `strokes`, `points`), which only narrow the
+  table's moves; the last token, which only rules out repeating a point.
 
 ## Not tables
 
@@ -122,3 +161,7 @@ These look like they move through steps, but don't:
   length on every render.
 - **The send button** draws or stops depending on `DRAWING` (`busy`): derived, not stored.
 - **The theme** follows the system's `prefers-color-scheme`; the renderer repaints when it flips.
+- **The model's files** load once: `createDrawer` keeps the load's promise, and drops it when the load fails so the
+  next drawing tries again. Loading, loaded and failed are the promise's own, not a status kept beside it.
+- **The worker's drawings** (`createBrowserDrawer`, `serveDrawer`) are kept by id only while they're under way: an
+  entry is added when the page asks and removed when the drawing ends, fails or stops. `DRAWING` is the lifecycle.
