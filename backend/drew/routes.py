@@ -1,6 +1,7 @@
 import logging
+import re
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
@@ -14,6 +15,8 @@ router = APIRouter(prefix="/api")
 MAX_PROMPT_LENGTH = 500
 BUSY_RETRY_SECONDS = 1
 WAIT_MESSAGE = "Drew needs a moment. Try again shortly."
+MAX_MODEL_LABEL_LENGTH = 64
+MODEL_LABEL = r"^[a-z0-9-]+@[A-Za-z0-9._-]+$"  # <name>@<version>
 
 
 class DrawRequest(BaseModel):
@@ -33,6 +36,24 @@ class DrawRequest(BaseModel):
             raise ValueError("The prompt is empty.")
 
         return prompt
+
+
+class KeepRequest(DrawRequest):
+    """What the page sends once it has drawn a prompt itself: the prompt, and the drawing it made"""
+
+    drawing: Drawing
+
+    @field_validator("drawing")
+    @classmethod
+    def on_the_grid(cls, drawing: Drawing) -> Drawing:
+        """Refuses a drawing on another grid, or one that doesn't say which model and files made it"""
+        if drawing.size != GRID_SIZE:
+            raise ValueError(f"A drawing is {GRID_SIZE} dots a side.")
+
+        if len(drawing.model) > MAX_MODEL_LABEL_LENGTH or not re.fullmatch(MODEL_LABEL, drawing.model):
+            raise ValueError("A drawing names its model as name@version.")
+
+        return drawing
 
 
 @router.get("/health")
@@ -71,3 +92,18 @@ async def draw(body: DrawRequest, request: Request, background: BackgroundTasks)
         background.add_task(save_drawing, state.settings, body.prompt, drawing)
 
     return drawing
+
+
+@router.post("/drawings", status_code=204)
+async def keep(body: KeepRequest, request: Request, background: BackgroundTasks) -> Response:
+    """Keeps a drawing the page drew itself, when a database is set; counts toward the caller's limit like /draw"""
+    state = request.app.state
+    wait = state.limiter.hit(client_ip(request, state.settings.trust_proxy))
+
+    if wait:
+        raise HTTPException(status_code=429, detail=WAIT_MESSAGE, headers={"Retry-After": str(wait)})
+
+    if state.settings.database_url:
+        background.add_task(save_drawing, state.settings, body.prompt, body.drawing)
+
+    return Response(status_code=204)

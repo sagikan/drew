@@ -21,7 +21,11 @@ class TestApiRoutes:
     def test_lists_each_method_and_path_of_the_api(self):
         routes = api_routes()
 
-        assert [(route.method, route.path) for route in routes] == [("GET", "/api/health"), ("POST", "/api/draw")]
+        assert [(route.method, route.path) for route in routes] == [
+            ("GET", "/api/health"),
+            ("POST", "/api/draw"),
+            ("POST", "/api/drawings"),
+        ]
 
     def test_lists_another_router_when_given_one(self):
         other = APIRouter(prefix="/api/items")
@@ -43,7 +47,8 @@ class TestListRoutes:
         text = list_routes()
 
         assert text.splitlines()[0].endswith("outermost first: SecurityHeaders, CORSMiddleware, BodyLimit")
-        assert "POST   /api/draw    draw: Draws the prompt on the grid" in text
+        assert "POST   /api/draw      draw: Draws the prompt on the grid" in text
+        assert "POST   /api/drawings  keep: Keeps a drawing the page drew itself" in text
 
     def test_keeps_only_the_paths_with_the_given_text(self):
         text = list_routes("health")

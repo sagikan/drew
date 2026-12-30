@@ -58,7 +58,7 @@ stateDiagram-v2
 
 | Move | Made by |
 |---|---|
-| `hit` | `RateLimiter.hit`, for every `/api/draw` request; it picks `full` when the hit uses up the window |
+| `hit` | `RateLimiter.hit`, for every `/api/draw` and `/api/drawings` request; it picks `full` when the hit uses up the window |
 | `expire` | Time: the caller's oldest hit leaves the window, which `hit` sees when it drops old hits before counting |
 
 - **The state is derived.** `quota_state(hits, limit)` works it out from the hits left in the window; nothing stores it.

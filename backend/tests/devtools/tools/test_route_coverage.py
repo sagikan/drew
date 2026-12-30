@@ -90,6 +90,7 @@ class TestRouteCoverage:
     def test_reports_the_tests_each_route_has(self):
         text = route_coverage(BACKEND)
 
-        assert "GET    /api/health  unit" in text
-        assert "POST   /api/draw    unit, database" in text
+        assert "GET    /api/health    unit" in text
+        assert "POST   /api/draw      unit, database" in text
+        assert "POST   /api/drawings  unit, database" in text
         assert text.endswith("no database test calls them:\n  none")
