@@ -1,4 +1,5 @@
 import dataclasses
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import torch
@@ -110,15 +111,27 @@ def adjust(
     return logits
 
 
+def pick(logits: torch.Tensor, uniform: float) -> int:
+    """Returns the token a uniform number in [0, 1) lands on: the first whose cumulative probability passes it"""
+    probabilities = F.softmax(logits.double(), dim=-1)
+    cumulative = torch.cumsum(probabilities, dim=-1)
+    # The last token with any probability, should rounding leave the total a hair under the number
+    last = int(torch.nonzero(probabilities).max())
+
+    return min(int(torch.searchsorted(cumulative, torch.tensor([uniform], dtype=torch.float64), right=True)), last)
+
+
 @torch.no_grad()
 def sample(
     encoder: Encoder,
     transformer: Transformer,
     prompt_ids: torch.Tensor,
     settings: Settings,
-    generator: torch.Generator,
+    generator: torch.Generator | Callable[[], float],
 ) -> list[Tokens]:
     """Returns one drawing's tokens per prompt padded to MAX_WORDS, valid by construction; both models in eval mode"""
+    # With a function instead of a torch generator, each unfinished drawing takes one of its numbers a step, in order,
+    # and the logits are adjusted in 64-bit floats: the page's loop does the same, so equal numbers draw equal tokens
     device = prompt_ids.device
     max_tokens = transformer.config.max_tokens
     b = len(prompt_ids)
@@ -134,8 +147,16 @@ def sample(
             else transformer(None, tokens[:, -1:], cache)[:, -1].float()
         )
         masks = torch.stack([pad_only if pen.last == SpecialToken.END else allowed(pen, max_tokens) for pen in pens])
-        logits = adjust(logits[:b], logits[b:], masks.to(device), settings)
-        next_token = torch.multinomial(F.softmax(logits, dim=-1), 1, generator=generator)
+        if callable(generator):
+            logits = adjust(logits[:b].double(), logits[b:].double(), masks.to(device), settings)
+            chosen = [
+                SpecialToken.PAD if pen.last == SpecialToken.END else pick(row.cpu(), generator())
+                for pen, row in zip(pens, logits, strict=True)
+            ]
+            next_token = torch.tensor(chosen, device=device)[:, None]
+        else:
+            logits = adjust(logits[:b], logits[b:], masks.to(device), settings)
+            next_token = torch.multinomial(F.softmax(logits, dim=-1), 1, generator=generator)
         tokens = torch.cat((tokens, next_token.repeat(2, 1)), dim=1)
         pens = [
             pen if pen.last == SpecialToken.END else advance(pen, token, max_tokens)

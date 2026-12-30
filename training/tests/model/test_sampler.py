@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from functools import reduce
 
 import pytest
@@ -9,7 +10,7 @@ from drew_training.drawings.codec import MAX_TOKENS, VOCAB_SIZE, SpecialToken, d
 from drew_training.drawings.drawing import MAX_POINTS, MAX_STROKES
 from drew_training.model.cache import KVCache
 from drew_training.model.encoder import Encoder
-from drew_training.model.sampler import Pen, Settings, adjust, advance, allowed, guide, sample, top_p
+from drew_training.model.sampler import Pen, Settings, adjust, advance, allowed, guide, pick, sample, top_p
 from drew_training.model.transformer import Config, Transformer
 from drew_training.text.vocab import MAX_WORDS, PAD_ID
 
@@ -84,6 +85,20 @@ def sample_rounds(
     generator = torch.Generator().manual_seed(seed)
 
     return [row for _ in range(rounds) for row in sample(*models, prompts, settings, generator)]
+
+
+def counting_numbers(seed: int = 0) -> tuple[list[float], Callable[[], float]]:
+    """Returns a function giving seeded uniform numbers, and the list of those it has given"""
+    generator = torch.Generator().manual_seed(seed)
+    given: list[float] = []
+
+    def uniform() -> float:
+        """Gives the next number, and records it"""
+        given.append(torch.rand((), generator=generator, dtype=torch.float64).item())
+
+        return given[-1]
+
+    return given, uniform
 
 
 def only(*tokens: int) -> torch.Tensor:
@@ -319,6 +334,31 @@ class TestAdjust:
         assert torch.equal(unconditional, UNCONDITIONAL)
 
 
+class TestPick:
+    @pytest.mark.parametrize(("uniform", "token"), [(0.0, 1), (0.04, 1), (0.05, 2), (0.54, 2), (0.55, 3), (0.99, 3)])
+    def test_returns_the_first_token_whose_cumulative_probability_passes_the_number(self, uniform, token):
+        logits = torch.log(torch.tensor([0.0, 0.05, 0.5, 0.45]))
+
+        chosen = pick(logits, uniform)
+
+        assert chosen == token
+
+    def test_never_returns_a_token_without_probability(self):
+        logits = torch.tensor([0.0, 0.0, float("-inf"), float("-inf")])
+
+        chosen = [pick(logits, uniform) for uniform in (0.0, 0.5, 1 - 1e-17)]
+
+        assert chosen == [0, 1, 1]
+
+    def test_picks_in_64_bit_floats(self):
+        # 1e-9 apart: float32 can't tell the two tokens' cumulative probabilities from 0.5
+        logits = torch.log(torch.tensor([0.5 + 1e-9, 0.5 - 1e-9], dtype=torch.float64))
+
+        chosen = pick(logits, 0.5)
+
+        assert chosen == 0
+
+
 class TestSample:
     @pytest.mark.parametrize("settings", SETTINGS.values(), ids=SETTINGS.keys())
     def test_every_sample_of_an_untrained_model_decodes(self, models, settings):
@@ -373,3 +413,23 @@ class TestSample:
 
         assert [call[:2] for call in calls] == [(True, length) for length in range(1, len(calls) + 1)]
         assert all(cache is None for _, _, cache in calls)
+
+    def test_draws_from_given_numbers_valid_drawings(self, models):
+        _, uniform = counting_numbers()
+
+        rows = sample(*models, PROMPTS, Settings(), uniform)
+
+        assert all(check(decode(row)) is None for row in rows)
+
+    def test_draws_the_same_for_the_same_numbers(self, models):
+        first = sample(*models, PROMPTS, Settings(), counting_numbers(3)[1])
+        second = sample(*models, PROMPTS, Settings(), counting_numbers(3)[1])
+
+        assert first == second
+
+    def test_takes_one_number_a_step_for_each_unfinished_drawing(self, models):
+        given, uniform = counting_numbers()
+
+        rows = sample(*models, PROMPTS, Settings(), uniform)
+
+        assert len(given) == sum(len(row) - 1 for row in rows)
