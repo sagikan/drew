@@ -1851,3 +1851,107 @@ The times include the Python sampling loop.
 - **The page gets the 8-bit `encoder.onnx` and `decoder_cached.onnx`, and `vocab.txt`**: within a point of the full
   model, and less than half its size.
 - **`decoder.onnx` is only for checking**: the page always uses the cache.
+
+## The model in the browser (2026-12-30)
+
+### Setup
+
+The page runs the 8-bit `encoder.onnx` and `decoder_cached.onnx` with onnxruntime-web 1.31.1 (WebAssembly, one
+thread: GitHub Pages can't send the headers threads need), in a worker. The tokenizer, the grammar, the sampling loop
+and the tokens-to-strokes decoding are written again in JavaScript (`frontend/src/lib/model/`). The loop adjusts the
+logits in 64-bit floats in Python's order (guidance, grammar, temperature, top-p) and picks each token from a uniform
+number by inverse CDF, the first token whose cumulative probability passes it.
+
+`sample` takes that same path when it's given a function of uniform numbers instead of a torch generator (`pick`), so
+both loops draw the same tokens from the same logits and numbers. `drew_training/export/cases.py` writes the cases
+the page's tests share, with `drew-data\write_page_cases.py`:
+
+| File | Holds | Size |
+|---|---|---|
+| `tokenizer.json` | 200 prompts (35 picked for Unicode, punctuation, spacing and length, 165 random vocabulary words) with Python's words and ids | 98 KB |
+| `sampling.json` | 4 drawings from the real 8-bit files (3 with the page's settings, 1 with guidance 0, temperature 1, top-p 1), each step's logits rounded to 16 bits before the loop sees them, the uniform numbers and the tokens | 534 KB |
+
+On the real files, `drew-data\page_check.py` draws 99 prompts through onnxruntime (70 single-subject captions, 25
+two-subject scenes, and an empty, an unknown, a shouted and an over-long prompt), keeping each one's numbers, and
+a local script draws them again with the page's code and onnxruntime-web (in Node).
+
+### Counts
+
+| Check | Result |
+|---|---|
+| Tokenizer cases: same words, same ids | 200 of 200 |
+| Recorded drawings: same tokens | 4 of 4 |
+| Real full-precision files: same tokens as Python | **99 of 99** |
+| Real 8-bit files: same tokens as Python | 50 of 99 (the rest part ways 9 to 35 tokens in) |
+
+The logits on the first 30 prompts' own tokens (1,068 steps, the prompt's and the empty prompt's rows):
+
+| Compared | Mean difference | Largest | Same most likely token |
+|---|---|---|---|
+| Web full and native full | 2.2e-6 | 3.1e-5 | 100.00% |
+| Web 8-bit and native 8-bit | 0.030 | 0.54 | 99.02% |
+| Native 8-bit and native full | 0.253 | 1.85 | 75.05% |
+| Web 8-bit and native full | 0.254 | 1.85 | 75.09% |
+
+Speed, one thread, the page's 8-bit files:
+
+| Where | A drawing | A token |
+|---|---|---|
+| Node (onnxruntime-web), 99 prompts | 63 ms | 1.58 ms |
+| Headless Edge, built page, Enter to finished drawing (7 prompts) | 35 to 123 ms, about 70 | |
+| Headless Edge, first drawing of a fresh visit (download, compile, open, draw; local server) | 964 ms | |
+| Headless Edge, first drawing of a later visit (files from the cache) | 376 ms | |
+
+The first point shows about 20 ms after Enter. DevTools' CPU throttling (4 and 6 times) barely changed the times, so
+it doesn't seem to slow the worker and gives no phone estimate.
+
+### Findings
+
+- **The page's loop is Python's.** With the full files every drawing matches token for token, so the tokenizer, the
+  grammar, the cache handling and the sampling math agree.
+- **onnxruntime-web's 8-bit kernels round differently from native onnxruntime's.** Its 8-bit logits sit 0.03 from
+  native 8-bit's on average, which turns about half the drawings onto another path somewhere along the way. They are
+  no further from the full model than native 8-bit's (75.09% against 75.05% the same most likely token), so the
+  8-bit evaluation (87.5% trained, 33.4% held-out) stands for the page.
+- **Drawing is fast; loading is the wait.** About 70 ms a drawing on this machine, against nearly a second for the
+  first drawing of a visit and 0.4 s once the files are cached, most of it compiling the WebAssembly and opening the
+  sessions.
+
+### Decisions
+
+- **Same tokens only for the full files.** For the 8-bit files the check is how close the logits are, not the tokens.
+- **The page starts loading the model on the first keystroke**, so typing a prompt hides most of the download.
+- **The browser keeps the files** in Cache Storage under the model's version, and drops older versions' files.
+
+## Release `model-v1` (2026-12-30)
+
+### Setup
+
+The GitHub Release `model-v1` holds the page's three files from `trainscenes_20261228-154445` (step 402,498). Its tag
+points at `2a20ceb`, the last change to `training/` before that run, so the tag names the code that trained it.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `encoder.onnx` (8-bit) | 9,723,138 | `e1baa2e1088bcf8465946d748033b7fd95e2d124db34710d232320e5964f0380` |
+| `decoder_cached.onnx` (8-bit) | 6,317,728 | `5129271b4fba6b3f0a7b9760a9b3f6f479a4e5510305cceca63d8fe8da4683d7` |
+| `vocab.txt` | 322,969 | `eda90240ff50752fcf5c45253ce212dce0eb6163e6820ee336640f1682bf8de9` |
+
+`frontend/src/lib/model/release.json` pins the release: its name, its download URL and each file's SHA-256. The
+deploy downloads the files into the page's `model/` folder before the build and checks them with
+`sha256sum --check --strict`, so a missing or changed file stops the deploy. The page's model version is the release
+name, so drawings are stored as `drew@model-v1` and the browser's cache is named after it.
+
+`MODEL_CARD.md` describes the model: data, sizes, training settings, sampling, the evaluation and the known gaps.
+
+### Checks
+
+- The three files downloaded from the release match the hashes of the files exported from the run.
+- The deploy's download step, run by hand against the release, passes, and refuses the files once one byte is added
+  to `vocab.txt`.
+
+### Decisions
+
+- **A new model is a new release with new pins**, never a replaced file under the same name. The old release stays,
+  so drawings stored under its label keep a source.
+- **The release tag points at the training code, not at the commit that pins it.** The pins land later, in the
+  commit that wires the page to the release.
